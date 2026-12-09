@@ -40,7 +40,7 @@ tu sais de la réunion (agenda, mission, invitation).
 
 ```bash
 # vocabulaire de la mission ; participants : N, ou 2-4 si incertain
-mento transcribe <rec> --prompt "Olneia, URSSAF, DSN, Marie Dupont" --speakers 3 --language fr
+mento transcribe <rec> --prompt "Acme, URSSAF, DSN, Marie Dupont" --speakers 3 --language fr
 ```
 
 - `--prompt` s'ajoute au vocabulaire global de la config ; 30 à 50 termes max
@@ -76,7 +76,7 @@ mento start [--live] | pause | resume | stop [--trim] | status [--json]
 ## Suivre une réunion en direct
 
 ```bash
-mento live --prompt "Olneia, URSSAF, DSN" --language fr   # lance si besoin, affiche live.txt
+mento live --prompt "Acme, URSSAF, DSN" --language fr   # lance si besoin, affiche live.txt
 mento live                                               # relire ce qui est arrivé depuis
 ```
 
