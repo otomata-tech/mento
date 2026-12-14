@@ -70,17 +70,28 @@ mento transcribe <rec> --prompt "Acme, URSSAF, DSN, Marie Dupont" --speakers 3 -
 ## Enregistrer
 
 ```bash
-mento start [--live] | pause | resume | stop [--trim] | status [--json]
+mento start [--live | --no-live] | pause | resume | stop [--trim] | status [--json]
 ```
 
 ## Suivre une réunion en direct
 
+Le live démarre avec chaque enregistrement (`LIVE=1`, la valeur par défaut ; `--no-live`
+pour s'en passer). S'il ne peut pas tourner, l'enregistrement part quand même et le dit.
+
 ```bash
-mento live --prompt "Acme, URSSAF, DSN" --language fr   # lance si besoin, affiche live.txt
-mento live                                               # relire ce qui est arrivé depuis
+mento live                                     # affiche live.txt (le lance s'il ne tourne pas)
+mento context "Acme, URSSAF, DSN, Marie Dupont"   # contexte de la réunion en cours
+mento context                                  # le relire
 ```
 
-`live.txt` (dans `mento path`) grossit toutes les ~20 s pendant l'enregistrement :
+**Donne le contexte dès que tu sais de quelle réunion il s'agit** : vocabulaire de la
+mission, noms des participants, sujet (30 termes au plus). Il est relu avant chaque morceau,
+en plus de `WHISPER_INITIAL_PROMPT` ; `mento context` le remplace (pas d'ajout). Avec
+`LIVE_PUSH=1`, le live part aussi sur la page de l'enregistrement sur mento.cc, où Alexis
+peut lire le direct et changer le contexte.
+
+`live.txt` (dans `mento path`) grossit toutes les ~3 à 6 s avec whisperx (modèle
+`LIVE_MODEL`, large-v3-turbo par défaut ; ~10 à 20 s avec voxtral) :
 `[mm:ss] Alexis: …` / `[mm:ss] OTHERS: …` (`UNKNOWN` tant qu'aucun son distant n'est
 passé ou en présentiel). Les interlocuteurs distants ne sont pas distingués en direct.
 Pour recevoir le flux en direct, lance `mento live -f` sous l'outil Monitor (ou
@@ -89,7 +100,7 @@ la commande s'arrête seule au stop. Jamais au premier plan : elle bloque jusqu'
 de la réunion. Pour un coup d'œil ponctuel : `mento live` (sans `-f`). Le moteur est celui
 de `TRANSCRIBE_ENGINE` : whisperx tourne sur le poste (modèle chargé une fois) ; avec
 `--engine voxtral`, l'audio va chez Mistral, même réserve de confidentialité qu'en
-transcription. Ne lance le live qu'à la demande d'Alexis. Après `stop`, la transcription
+transcription. Après `stop`, la transcription
 diarisée se lance comme d'habitude ; `live.txt` n'en tient pas lieu.
 
 Alexis le pilote d'ordinaire par l'icône du panneau (`mento tray`).

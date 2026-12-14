@@ -95,3 +95,46 @@ def push(folder, token, base_url=DEFAULT_URL, with_audio=False, client=None, out
                   "audio transfer")
             check(client.post(f"{api}/recordings/{rid}/audio/complete", headers=auth), "audio completion")
     return rid
+
+
+class LivePush:
+    """Sends the live transcript of a recording in progress to mento.cc, line by line.
+
+    POST /recordings/{id}/live {lines: [{seq, text}], status} is idempotent by seq, and
+    answers the context set on the recording's page, which the live transcription reads
+    back before each piece.
+    """
+
+    def __init__(self, folder, token, base_url=DEFAULT_URL, client=None):
+        if not token:
+            raise PushError("LIVE_PUSH=1 but MENTO_API_TOKEN not set: run 'mento setup'")
+        self.folder = Path(folder)
+        self.auth = {"Authorization": f"Bearer {token}"}
+        self.api = base_url.rstrip("/")
+        self.client = client or httpx.Client(timeout=30)
+        self.rid = None
+        self.context = ""
+
+    def open(self):
+        """Creates the recording on mento.cc (or finds it again): its id."""
+        if self.rid is None:
+            body = {"title": title_from(self.folder.name),
+                    "started_at": started_at(self.folder).astimezone().isoformat(timespec="seconds")}
+            self.rid = check(self.client.put(f"{self.api}/recordings/by-ref/{self.folder.name}",
+                                             headers=self.auth, json=body), "recording").json()["id"]
+        return self.rid
+
+    def send(self, lines, first_seq, status="running"):
+        """Sends lines numbered from first_seq; the next seq the server waits for."""
+        body = {"lines": [{"seq": first_seq + i, "text": text} for i, text in enumerate(lines)],
+                "status": status}
+        reply = check(self.client.post(f"{self.api}/recordings/{self.open()}/live", headers=self.auth,
+                                       json=body), "live").json()
+        self.context = reply.get("context") or ""
+        return reply["next_seq"]
+
+    def set_context(self, text):
+        check(self.client.put(f"{self.api}/recordings/{self.open()}/live/context", content=text.encode(),
+                              headers={**self.auth, "Content-Type": "text/plain; charset=utf-8"}),
+              "live context")
+        self.context = text

@@ -4,7 +4,7 @@ from mento import cli, config
 from mento.trim import find_cut
 
 COMMANDS = ["start", "pause", "resume", "stop", "status", "tray", "transcribe", "trim", "list", "show",
-            "cat", "search", "path", "rename", "open", "push", "setup", "install"]
+            "cat", "search", "path", "rename", "open", "push", "setup", "install", "live", "context"]
 
 
 @pytest.mark.parametrize("command", COMMANDS)
@@ -45,3 +45,26 @@ def test_trim_cut_points():
     assert find_cut(silences, 900) == 400
     # long silences only in the first 5 min: nothing to cut
     assert find_cut([(60, 20)], 900) is None
+
+
+def test_start_runs_live_by_default_and_records_without_it(cfg, session, monkeypatch, capsys):
+    from mento import cli
+    started, lives = [], []
+    folder = cfg.recordings_dir / "x"
+    monkeypatch.setattr(cli.control, "start", lambda s, d: (started.append(1), (folder, {"system_audio": True}))[1])
+    monkeypatch.setattr(cli.control, "start_live", lambda *a: lives.append(a))
+    monkeypatch.setattr(cli, "live_engine", lambda c, a: ("whisperx", "large-v3-turbo"))
+    args = cli.build_parser().parse_args(["start"])
+    cli.cmd_start(cfg, session, args)
+    assert len(lives) == 1
+
+    def not_ready(c, a):
+        raise cli.LiveError("WhisperX not installed")
+    monkeypatch.setattr(cli, "live_engine", not_ready)
+    cli.cmd_start(cfg, session, args)
+    assert len(started) == 2 and len(lives) == 1
+    assert "No live transcript: WhisperX not installed" in capsys.readouterr().out
+    with pytest.raises(cli.LiveError):
+        cli.cmd_start(cfg, session, cli.build_parser().parse_args(["start", "--live"]))
+    cli.cmd_start(cfg, session, cli.build_parser().parse_args(["start", "--no-live"]))
+    assert len(started) == 3

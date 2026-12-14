@@ -31,7 +31,7 @@ KEYS = {
 SECRET_KEYS = {"HF_TOKEN", "MISTRAL_API_KEY", "MENTO_API_TOKEN"}
 # Tuning knobs read from the environment or the file, not asked by setup
 EXTRA_KEYS = {"WHISPER_DEVICE", "WHISPER_BATCH_SIZE", "WHISPER_COMPUTE_TYPE", "VOXTRAL_MODEL",
-              "MENTO_API_URL"}
+              "MENTO_API_URL", "LIVE", "LIVE_MODEL", "LIVE_PUSH"}
 
 DEFAULTS = {
     "RECORDINGS_DIR": str(Path.home() / "Recordings"),
@@ -42,6 +42,9 @@ DEFAULTS = {
     "WHISPER_BATCH_SIZE": "4",
     "WHISPER_COMPUTE_TYPE": "int8",
     "VOXTRAL_MODEL": "voxtral-mini-latest",
+    "LIVE": "1",  # live transcript with every recording; 0 = only with --live or 'mento live'
+    "LIVE_MODEL": "large-v3-turbo",  # whisperx live: 2x faster than large-v3 on short pieces
+    "LIVE_PUSH": "0",  # 1 = the live transcript is also sent to mento.cc
     "MENTO_API_URL": "https://mento.cc/api/v1",
 }
 
