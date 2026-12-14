@@ -38,14 +38,23 @@ def live_engine(cfg, args):
 
 
 def cmd_start(cfg, session, args):
-    if args.live:
-        engine, model = live_engine(cfg, args)
+    # Live by default (LIVE=1): when it cannot run, the recording starts all the same and
+    # says why; asked with --live, it is an error before anything starts
+    live = args.live or (cfg.get("LIVE") == "1" and not args.no_live)
+    if live:
+        try:
+            engine, model = live_engine(cfg, args)
+        except LiveError as e:
+            if args.live:
+                raise
+            print(f"! No live transcript: {e}")
+            live = False
     folder, state = control.start(session, cfg.recordings_dir)
     print(f"● Recording  {folder.name}")
     if not state.get("system_audio"):
         print("! No system audio device: only the mic is recorded "
               "(macOS: install BlackHole or Background Music)")
-    if args.live:
+    if live:
         control.start_live(session, engine, model, args.prompt or "", args.language)
         print(f"● Live transcript  {folder / 'live.txt'}")
 
@@ -98,8 +107,8 @@ def cmd_live(cfg, session, args):
     engine, model = live_engine(cfg, args)
     folder, started = control.start_live(session, engine, model, args.prompt or "", args.language)
     if started:
-        print(f"● Live transcription started ({engine}, {model}, a piece every ~{live.CUT_AFTER_S} s)",
-              file=sys.stderr)
+        print(f"● Live transcription started ({engine}, {model}, a piece every "
+              f"~{live.PIECES[engine][1]} s)", file=sys.stderr)
     elif args.prompt or args.language or args.engine or args.model:
         print("! Live transcription already runs: its settings are kept", file=sys.stderr)
     path = live.live_file(folder)
@@ -116,6 +125,24 @@ def cmd_live(cfg, session, args):
     st = live.read_state(folder) or {}
     if st.get("error"):
         print(f"! {st['error']}", file=sys.stderr)
+
+
+def cmd_context(cfg, session, args):
+    """Shows or sets the context of the live transcript of the recording in progress."""
+    from . import live
+    st = session.read()
+    if session.status() not in ("recording", "paused") or not st:
+        raise control.ControlError(f"no recording in progress ({session.status()})")
+    folder = Path(st["folder"])
+    if args.text is None:
+        print(live.read_context(folder))
+        return
+    text = " ".join(args.text).strip()
+    live.context_file(folder).write_text(text + "\n", encoding="utf-8")
+    if cfg.get("LIVE_PUSH") == "1":
+        from .push import LivePush
+        LivePush(folder, cfg.get("MENTO_API_TOKEN"), cfg.get("MENTO_API_URL")).set_context(text)
+    print(f"● Live context: {text}" if text else "● Live context cleared")
 
 
 def cmd_tray(cfg, session, args):
@@ -239,8 +266,11 @@ def build_parser():
         p.add_argument(name, nargs="?", help=REC_HELP)
 
     def live_args(p):
-        p.add_argument("--live", action="store_true",
-                       help="transcribe as it goes into live.txt (see 'mento live')")
+        group = p.add_mutually_exclusive_group()
+        group.add_argument("--live", action="store_true",
+                           help="live transcript into live.txt, an error if it cannot run "
+                                "(the default with LIVE=1, see 'mento live')")
+        group.add_argument("--no-live", action="store_true", help="no live transcript")
         engine_args(p, "live ")
 
     def engine_args(p, prefix=""):
@@ -263,13 +293,20 @@ def build_parser():
     p.add_argument("--json", action="store_true", help='{"state", "id", "path", "elapsed_s", "warning"}')
     p = add("live", cmd_live, "live transcript of the recording in progress",
             "Transcribe the recording in progress as it goes, into live.txt in its folder:\n"
-            "a piece every ~20 s, LOCAL_SPEAKER told apart from OTHERS by the mic track.\n"
-            "whisperx: faster-whisper loaded once, on this machine; voxtral: the Mistral API.\n"
-            "Starts it if needed, then prints live.txt. Remote speakers are diarized only by\n"
-            "'mento transcribe' after 'stop'.",
+            "LOCAL_SPEAKER told apart from OTHERS by the mic track. whisperx: LIVE_MODEL loaded\n"
+            "once, on this machine, a piece every ~3-6 s; voxtral: the Mistral API, ~10-20 s.\n"
+            "Starts with every recording (LIVE=1); otherwise starts it, then prints live.txt.\n"
+            "Remote speakers are diarized only by 'mento transcribe' after 'stop'.",
             epilog="Example:\n  mento live -f --prompt \"Acme, DSN\" --language fr")
     p.add_argument("-f", "--follow", action="store_true", help="keep printing until the recording stops")
     engine_args(p)
+    p = add("context", cmd_context, "show or set the context of the live transcript",
+            "Vocabulary of the meeting in progress (names, products, acronyms, subject), read\n"
+            "again before each live piece, on top of WHISPER_INITIAL_PROMPT and --prompt:\n"
+            "context.txt in the recording folder, and the page on mento.cc with LIVE_PUSH=1.\n"
+            "Without text, prints it; an empty string clears it.",
+            epilog="Example:\n  mento context \"Acme, URSSAF, DSN, Marie Dupont\"")
+    p.add_argument("text", nargs="*", default=None, help="the new context (replaces the previous one)")
     add("tray", cmd_tray, "panel icon: start, pause, stop, recent recordings")
 
     p = add("transcribe", cmd_transcribe, "transcribe a recording or a media file",

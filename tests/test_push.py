@@ -4,7 +4,7 @@ import json
 import httpx
 import pytest
 
-from mento.push import PushError, push, title_from
+from mento.push import LivePush, PushError, push, title_from
 
 
 @pytest.fixture
@@ -86,3 +86,35 @@ def test_push_needs_token_and_transcript(folder):
     (folder / "transcript.txt").unlink()
     with pytest.raises(PushError, match="transcribe"):
         push(folder, "t")
+
+
+def test_live_push_follows_the_contract(folder):
+    calls = []
+
+    def handler(request):
+        calls.append((request.method, request.url.path, request.read()))
+        if request.url.path.endswith("/by-ref/20261118_point_client_onboarding"):
+            return httpx.Response(200, json={"id": "rec_1"})
+        if request.url.path.endswith("/live"):
+            body = json.loads(calls[-1][2])
+            return httpx.Response(200, json={"next_seq": body["lines"][-1]["seq"] + 1 if body["lines"] else 0,
+                                             "context": "Acme", "status": body["status"]})
+        return httpx.Response(200, json={"context": "DSN"})
+
+    lp = LivePush(folder, "mento_pat_x", client=httpx.Client(transport=httpx.MockTransport(handler)))
+    assert lp.send(["[00:01] Alexis: Bonjour", "[00:04] OTHERS: Salut"], 0) == 2
+    assert lp.context == "Acme"
+    lp.set_context("DSN")
+    assert [(m, p) for m, p, _ in calls] == [
+        ("PUT", "/api/v1/recordings/by-ref/20261118_point_client_onboarding"),
+        ("POST", "/api/v1/recordings/rec_1/live"),
+        ("PUT", "/api/v1/recordings/rec_1/live/context")]
+    assert json.loads(calls[1][2]) == {"lines": [{"seq": 0, "text": "[00:01] Alexis: Bonjour"},
+                                                 {"seq": 1, "text": "[00:04] OTHERS: Salut"}],
+                                       "status": "running"}
+    assert calls[2][2] == b"DSN"
+
+
+def test_live_push_needs_a_token(folder):
+    with pytest.raises(PushError, match="MENTO_API_TOKEN"):
+        LivePush(folder, "")

@@ -1,13 +1,23 @@
 """Live transcription: live.txt grows in the recording folder while it records.
 
 A process detached from the recorder follows mic.pcm and system.pcm as they
-grow, cuts them at a quiet instant every ~20 s and transcribes each piece, with
-the engine of TRANSCRIBE_ENGINE unless told otherwise:
-- whisperx: a faster-whisper model loaded once for the whole meeting, in a
-  worker run under the WhisperX tool's Python (whisper_worker.py) — the
-  whisperx command itself reloads its models on every call, far too slow;
-- voxtral: the Mistral API, for a machine without WhisperX.
+grow, cuts them at a quiet instant and transcribes each piece, with the engine
+of TRANSCRIBE_ENGINE unless told otherwise:
+- whisperx: a faster-whisper model (LIVE_MODEL, large-v3-turbo) loaded once for
+  the whole meeting, in a worker run under the WhisperX tool's Python
+  (whisper_worker.py) — the whisperx command itself reloads its models on every
+  call, far too slow; a piece every ~3-6 s, the end of the text already
+  transcribed given as prompt so that short pieces follow on;
+- voxtral: the Mistral API, for a machine without WhisperX; a piece every ~10-20 s.
 Lines carry the recording's clock, pauses excluded, like the final transcript.
+
+Context: the vocabulary of WHISPER_INITIAL_PROMPT, the --prompt of the launch,
+context.txt in the recording folder (`mento context`, rewritten at will during
+the meeting) and, with LIVE_PUSH=1, the context set on the recording's page on
+mento.cc. It is read again before each piece.
+
+With LIVE_PUSH=1, each line is also sent to mento.cc (push.LivePush), where the
+recording's page shows it; a failed send is retried, it never stalls the transcript.
 
 Speakers: the mic track tells the local speaker apart from the others, using
 the levels of the whole recording so far (see transcript.classify). Remote
@@ -42,8 +52,11 @@ from .session import Session
 from .transcript import classify, fmt_stamp, is_local
 
 FRAME = SAMPLE_RATE // 10  # 100 ms, the frame of transcript.classify
-CUT_AFTER_S = 20  # a piece is sent once this much audio is pending…
-MIN_PIECE_S = 10  # …cut at the quietest frame between these two marks
+# (min, max) length of a piece: it is sent once max seconds are pending, cut at the
+# quietest frame between the two marks
+PIECES = {"whisperx": (3, 6), "voxtral": (10, 20)}
+PROMPT_TAIL = 200  # characters of the text already transcribed, given as prompt (whisperx)
+PUSH_EVERY_S = 5  # heartbeat to mento.cc, which also brings back the page's context
 SILENT_DB = -60.0  # a piece without any frame above this is not sent
 POLL_S = 1.0
 RETRY_S = 15
@@ -103,9 +116,18 @@ def frame_levels(samples):
     return [float(10 * np.log10(p)) if p else -120.0 for p in power]
 
 
-def cut_point(levels):
-    """Frames to send: up to the quietest frame between MIN_PIECE_S and CUT_AFTER_S."""
-    lo, hi = MIN_PIECE_S * 10, min(len(levels), CUT_AFTER_S * 10)
+def context_file(folder):
+    return Path(folder) / "context.txt"
+
+
+def read_context(folder):
+    path = context_file(folder)
+    return path.read_text(encoding="utf-8").strip() if path.exists() else ""
+
+
+def cut_point(levels, min_s, max_s):
+    """Frames to send: up to the quietest frame between min_s and max_s."""
+    lo, hi = min_s * 10, min(len(levels), max_s * 10)
     return lo + int(np.argmin(levels[lo:hi])) + 1
 
 
@@ -123,7 +145,7 @@ def engine_and_model(cfg, engine=None, model=None):
     engine = engine or cfg.get("TRANSCRIBE_ENGINE")
     if engine not in transcribe.ENGINES:
         raise LiveError(f"unknown engine: {engine} (whisperx or voxtral)")
-    default = cfg.get("VOXTRAL_MODEL") if engine == "voxtral" else cfg.get("WHISPER_MODEL")
+    default = cfg.get("VOXTRAL_MODEL") if engine == "voxtral" else cfg.get("LIVE_MODEL")
     return engine, model or default
 
 
@@ -157,12 +179,15 @@ class LocalWhisper:
             raise LiveError(f"whisper worker: {reply['error']}")
         return reply
 
-    def __call__(self, wav, cfg, *, language, vocab, **_):
+    def __call__(self, wav, cfg, *, language, vocab, previous="", **_):
         self.start()
         if not self.ready:
             self.ask()  # {"ready": true} once the model is loaded
             self.ready = True
-        return self.ask({"wav": str(wav), "language": language, "prompt": vocab})["segments"]
+        # Whisper drops the start of an over-long prompt: the vocabulary first, then the
+        # last words heard, which the piece follows on from
+        prompt = f"{vocab}.\n{previous}" if vocab and previous else vocab or previous
+        return self.ask({"wav": str(wav), "language": language, "prompt": prompt})["segments"]
 
     def close(self):
         if self.proc is not None:
@@ -173,10 +198,12 @@ class LocalWhisper:
 
 class Live:
     def __init__(self, folder, cfg, *, engine=None, model=None, prompt="", language=None,
-                 runner=None, session=None):
+                 runner=None, session=None, pusher=None):
         self.folder = Path(folder)
         self.cfg = cfg
         self.engine, self.model = engine_and_model(cfg, engine, model)
+        self.min_s, self.max_s = PIECES[self.engine]
+        self.prompt = prompt
         self.vocab = transcribe.vocabulary(cfg, prompt)
         self.language = cfg.get("WHISPER_LANGUAGE") if language is None else language
         if runner is None:
@@ -188,8 +215,16 @@ class Live:
         st = read_state(self.folder) or {}
         self.offset = st.get("offset", 0)  # samples already transcribed
         self.error = None
+        self.previous = ""  # end of the text already transcribed
+        self.pusher = pusher
+        if pusher is None and cfg.get("LIVE_PUSH") == "1":
+            from .push import LivePush
+            self.pusher = LivePush(self.folder, cfg.get("MENTO_API_TOKEN"), cfg.get("MENTO_API_URL"))
+        self.pushed = st.get("pushed", 0)  # lines of live.txt mento.cc has
+        self.push_error = None
+        self.pushed_at = 0.0
 
-    def voxtral(self, wav, cfg, **kw):
+    def voxtral(self, wav, cfg, previous="", **kw):
         # A short timeout: a stuck call would stall the live transcript, the piece is retried
         client = httpx.Client(timeout=REQUEST_TIMEOUT)
         with client:
@@ -229,11 +264,22 @@ class Live:
             return None
         self.catch_up_levels(paths)
         pending = self.available(paths) - self.offset
-        if pending < CUT_AFTER_S * SAMPLE_RATE:
+        if pending < self.max_s * SAMPLE_RATE:
             return None
-        window = self.read(paths, self.offset, self.offset + CUT_AFTER_S * SAMPLE_RATE)
+        window = self.read(paths, self.offset, self.offset + self.max_s * SAMPLE_RATE)
         levels = np.maximum.reduce([frame_levels(t) for t in window])
-        return paths, self.offset + cut_point(list(levels)) * FRAME
+        return paths, self.offset + cut_point(list(levels), self.min_s, self.max_s) * FRAME
+
+    def current_vocab(self):
+        """Vocabulary of the next piece: config, launch prompt, context.txt, page on mento.cc."""
+        parts = [self.prompt, read_context(self.folder), self.pusher.context if self.pusher else ""]
+        seen, terms = set(), []
+        for part in parts:
+            if part and part not in seen:
+                seen.add(part)
+                terms.append(part)
+        self.vocab = transcribe.vocabulary(self.cfg, ", ".join(terms))
+        return self.vocab
 
     def transcribe_piece(self, paths, end):
         tracks = self.read(paths, self.offset, end)
@@ -246,7 +292,8 @@ class Live:
                 write_wav(piece, tracks)
                 wav = transcribe.prepare_input(piece, len(tracks) > 1, tmp)
                 segments = self.runner(wav, self.cfg, model=self.model, language=self.language,
-                                       vocab=self.vocab, speakers=None,
+                                       vocab=self.current_vocab(), previous=self.previous,
+                                       speakers=None,
                                        log_path=self.folder / "voxtral-live.log", out=lambda _: None)
             lines = self.lines(segments, mic_db, sys_db)
         # Levels are kept only once the piece is done: a retry must not count them twice
@@ -255,7 +302,26 @@ class Live:
         if lines:
             with open(live_file(self.folder), "a", encoding="utf-8") as f:
                 f.write("\n".join(lines) + "\n")
+            text = " ".join(line.split(": ", 1)[1] for line in lines)
+            self.previous = (self.previous + " " + text).strip()[-PROMPT_TAIL:]
         self.offset = end
+
+    # ── mento.cc ─────────────────────────────────────────────────────────────
+
+    def push(self, status="running", force=False):
+        """Sends the lines mento.cc lacks; a failure is kept in live.json and retried."""
+        if self.pusher is None:
+            return
+        path = live_file(self.folder)
+        lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+        if not force and len(lines) == self.pushed and time.time() - self.pushed_at < PUSH_EVERY_S:
+            return
+        try:
+            self.pushed = self.pusher.send(lines[self.pushed:], self.pushed, status)
+            self.push_error = None
+        except Exception as e:  # noqa: BLE001 — the transcript goes on, the lines are sent again
+            self.push_error = f"{type(e).__name__}: {e}"
+        self.pushed_at = time.time()
 
     def lines(self, segments, mic_db, sys_db):
         start_s = self.offset / SAMPLE_RATE
@@ -282,9 +348,11 @@ class Live:
     def write_state(self, status):
         state = {"status": status, "pid": os.getpid(), "offset": self.offset,
                  "transcribed_s": round(self.offset / SAMPLE_RATE), "engine": self.engine,
-                 "model": self.model, "prompt": self.vocab}
+                 "model": self.model, "prompt": self.vocab, "pushed": self.pushed}
         if self.error:
             state["error"] = self.error
+        if self.push_error:
+            state["push_error"] = self.push_error
         write_state(self.folder, **state)
 
     def run(self):
@@ -301,6 +369,7 @@ class Live:
         retry_at = 0.0
         while self.recording():
             self.write_state("running")
+            self.push()
             piece = self.next_piece() if time.time() >= retry_at else None
             if piece is None:
                 time.sleep(POLL_S)
@@ -312,6 +381,7 @@ class Live:
                 self.error = f"{type(e).__name__}: {e}"
                 retry_at = time.time() + RETRY_S
                 traceback.print_exc()
+        self.push("done", force=True)
         self.write_state("done")
 
 

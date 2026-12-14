@@ -43,13 +43,16 @@ Two engines, chosen with `--engine` or `TRANSCRIBE_ENGINE`:
 On dual-track recordings, the local speaker (`LOCAL_SPEAKER`) is pinned from the mic
 track; diarization only tells the remote speakers apart.
 
-**Live transcript** (`mento start --live`, or `mento live` during a recording): a
-process follows the tracks and transcribes a piece every ~20 s, cut at a pause;
-`live.txt` grows in the recording folder (`mento live -f` follows it). Same engines:
-`whisperx` keeps a faster-whisper model loaded for the whole meeting (the one shipped
-with the WhisperX tool, nothing leaves the machine), `voxtral` sends the pieces to
-Mistral. Live lines tell `LOCAL_SPEAKER` from `OTHERS` only; the diarized
-`transcript.txt` is still made after `stop`.
+**Live transcript**, with every recording (`LIVE=1`, the default; `mento start --no-live`
+to skip it): a process follows the tracks and transcribes a piece every ~3-6 s, cut at a
+pause; `live.txt` grows in the recording folder (`mento live -f` follows it). Same engines:
+`whisperx` keeps a faster-whisper model (`LIVE_MODEL`, large-v3-turbo) loaded for the
+whole meeting (the one shipped with the WhisperX tool, nothing leaves the machine) and
+gives it the end of the text already transcribed; `voxtral` sends pieces of ~10-20 s to
+Mistral. `mento context "Acme, DSN, Marie Dupont"` sets the meeting's vocabulary, read
+again before each piece. With `LIVE_PUSH=1`, the lines also go to the recording's page on
+[mento.cc](https://mento.cc), where the context can be changed too. Live lines tell
+`LOCAL_SPEAKER` from `OTHERS` only; the diarized `transcript.txt` is still made after `stop`.
 
 ## Commands
 
@@ -58,8 +61,9 @@ Every read command takes `--json`; every command takes `--help`.
 
 | Command | Description |
 |---------|-------------|
-| `start [--live]` / `pause` / `resume` / `stop [--trim]` | Record in the background (pauses excluded) |
+| `start [--no-live]` / `pause` / `resume` / `stop [--trim]` | Record in the background (pauses excluded) |
 | `live [-f]` | Live transcript of the recording in progress (`--engine`, `--model`, `--prompt`, `--language`) |
+| `context [TEXT]` | Show or set the vocabulary of the live transcript |
 | `status [--json]` | State and duration |
 | `tray` | Panel icon: start, pause, stop, recent recordings |
 | `transcribe [rec\|file]` | `--engine`, `--prompt`, `--speakers N\|MIN-MAX`, `--language`, `--model` |

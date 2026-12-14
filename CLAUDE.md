@@ -33,7 +33,11 @@ commande : il amène PyTorch et impose sa version de Python.
 - `transcribe.py` : WhisperX (commande) ou Voxtral (API Mistral, `diarize`,
   `context_bias`) → segments → `transcript.py` fixe `LOCAL_SPEAKER` d'après la piste micro.
 - `live.py` : transcription live, processus détaché (`control.start_live`) qui suit
-  `mic.pcm`/`system.pcm`, coupe toutes les ~20 s au point le plus calme → `live.txt`.
+  `mic.pcm`/`system.pcm`, coupe au point le plus calme (whisperx 3-6 s, voxtral 10-20 s,
+  `PIECES`) → `live.txt` ; lancé avec chaque enregistrement (`LIVE=1`). Contexte relu à
+  chaque morceau : `--prompt`, `context.txt` (`mento context`), page mento.cc ; whisperx
+  reçoit aussi la fin du texte déjà transcrit. `LIVE_PUSH=1` : `push.LivePush` envoie les
+  lignes (`POST /recordings/{id}/live`, idempotent par seq) et rapporte le contexte de la page.
   Moteur whisperx : `whisper_worker.py` tourne sous le Python de l'outil WhisperX
   (`transcribe.whisperx_python`) et garde faster-whisper chargé ; voxtral : l'API. Sortie (`LOCAL_SPEAKER` / `OTHERS` via `transcript.classify` sur tout
   l'historique des niveaux) ; progression et heartbeat dans `live.json`. Ouvre et ferme

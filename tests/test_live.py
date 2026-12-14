@@ -43,15 +43,15 @@ def fake_runner(calls):
 def test_cut_point_picks_the_quietest_frame():
     levels = [-20.0] * 300
     levels[150] = -90.0
-    assert live.cut_point(levels) == 151
-    levels[50] = -100.0  # before MIN_PIECE_S: ignored
-    assert live.cut_point(levels) == 151
+    assert live.cut_point(levels, 10, 20) == 151
+    levels[50] = -100.0  # before the minimum length: ignored
+    assert live.cut_point(levels, 10, 20) == 151
 
 
 def test_pieces_cut_at_silence_with_local_speaker(cfg, session, recording):
     calls = []
-    lv = live.Live(recording, cfg, prompt="DSN", language="fr", runner=fake_runner(calls),
-                   session=session)
+    lv = live.Live(recording, cfg, engine="voxtral", prompt="DSN", language="fr",
+                   runner=fake_runner(calls), session=session)
     paths, end = lv.next_piece()
     assert 14 * SAMPLE_RATE < end <= 15 * SAMPLE_RATE  # within the silence at 14-15 s
     lv.transcribe_piece(paths, end)
@@ -67,7 +67,7 @@ def test_silent_piece_is_not_sent(cfg, session, recording):
     for name in ("mic.pcm", "system.pcm"):
         (recording / name).write_bytes(silence(25).tobytes())
     calls = []
-    lv = live.Live(recording, cfg, runner=fake_runner(calls), session=session)
+    lv = live.Live(recording, cfg, engine="voxtral", runner=fake_runner(calls), session=session)
     lv.transcribe_piece(*lv.next_piece())
     assert calls == [] and not live.live_file(recording).exists() and lv.offset > 0
 
@@ -98,11 +98,11 @@ def test_failed_piece_is_retried_and_reported(cfg, session, recording, monkeypat
 
 def test_new_process_resumes_after_offset(cfg, session, recording):
     calls = []
-    first = live.Live(recording, cfg, runner=fake_runner(calls), session=session)
+    first = live.Live(recording, cfg, engine="voxtral", runner=fake_runner(calls), session=session)
     first.transcribe_piece(*first.next_piece())
     first.write_state("done")
 
-    second = live.Live(recording, cfg, runner=fake_runner(calls), session=session)
+    second = live.Live(recording, cfg, engine="voxtral", runner=fake_runner(calls), session=session)
     assert second.offset == first.offset
     second.transcribe_piece(*second.next_piece())
     lines = live.live_file(recording).read_text(encoding="utf-8").splitlines()
@@ -133,7 +133,7 @@ def test_check_ready_needs_the_mistral_key(cfg):
 
 
 def test_engine_follows_the_config(cfg):
-    assert live.engine_and_model(cfg) == ("whisperx", "large-v3")
+    assert live.engine_and_model(cfg) == ("whisperx", "large-v3-turbo")  # LIVE_MODEL
     assert live.engine_and_model(cfg, "voxtral") == ("voxtral", "voxtral-mini-latest")
     assert live.engine_and_model(cfg, "whisperx", "small") == ("whisperx", "small")
     with pytest.raises(live.LiveError, match="unknown engine"):
@@ -173,3 +173,53 @@ def test_local_whisper_keeps_one_worker(cfg, tmp_path, monkeypatch):
         assert runner("c.wav", cfg, language="", vocab="x")[0]["text"] == "x"  # restarted
     finally:
         runner.close()
+
+
+def test_whisperx_pieces_are_short_and_follow_on(cfg, session, recording):
+    calls = []
+    lv = live.Live(recording, cfg, runner=fake_runner(calls), session=session)
+    paths, end = lv.next_piece()
+    assert 3 * SAMPLE_RATE <= end <= 6 * SAMPLE_RATE
+    lv.transcribe_piece(paths, end)
+    lv.transcribe_piece(*lv.next_piece())
+    assert calls[0]["previous"] == "" and calls[1]["previous"] == "piece 1"
+
+
+def test_context_is_read_again_before_each_piece(cfg, session, recording):
+    calls = []
+    lv = live.Live(recording, cfg, engine="voxtral", prompt="DSN", runner=fake_runner(calls),
+                   session=session)
+    lv.transcribe_piece(*lv.next_piece())
+    live.context_file(recording).write_text("Acme, Marie Dupont\n", encoding="utf-8")
+    lv.transcribe_piece(*lv.next_piece())
+    assert calls[0]["vocab"] == "Claude, Oto, DSN"
+    assert calls[1]["vocab"] == "Claude, Oto, DSN, Acme, Marie Dupont"
+
+
+class FakePusher:
+    def __init__(self, fail=0):
+        self.sent, self.fail, self.context = [], fail, ""
+
+    def send(self, lines, first_seq, status="running"):
+        if self.fail:
+            self.fail -= 1
+            raise RuntimeError("HTTP 502")
+        self.sent.append((first_seq, list(lines), status))
+        self.context = "Acme"
+        return first_seq + len(lines)
+
+
+def test_lines_are_pushed_once_and_bring_back_the_page_context(cfg, session, recording):
+    calls, pusher = [], FakePusher(fail=1)
+    lv = live.Live(recording, cfg, engine="voxtral", runner=fake_runner(calls), session=session,
+                   pusher=pusher)
+    lv.transcribe_piece(*lv.next_piece())
+    lv.push(force=True)  # fails: kept for the next send
+    assert lv.push_error and lv.pushed == 0
+    lv.push(force=True)
+    lv.transcribe_piece(*lv.next_piece())
+    lv.push("done", force=True)
+    assert pusher.sent == [(0, ["[00:01] OTHERS: piece 1"], "running"),
+                           (1, ["[00:15] Alexis: piece 2"], "done")]
+    assert lv.push_error is None and lv.pushed == 2
+    assert calls[1]["vocab"] == "Claude, Oto, Acme"  # context set on the page
