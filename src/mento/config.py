@@ -23,7 +23,6 @@ KEYS = {
     "TRANSCRIBE_ENGINE": "Transcription engine (whisperx/voxtral)",
     "WHISPER_MODEL": "Whisper model (large-v3, medium, small…)",
     "WHISPER_LANGUAGE": "Transcription language, empty = auto (fr/en/…)",
-    "WHISPER_INITIAL_PROMPT": "Vocabulary always primed (names, products, acronyms)",
     "HF_TOKEN": "HuggingFace token (WhisperX diarization)",
     "MISTRAL_API_KEY": "Mistral API key (Voxtral)",
     "MENTO_API_TOKEN": "mento.cc API token (push), created on https://app.mento.cc/jetons",

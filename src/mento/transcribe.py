@@ -21,7 +21,7 @@ from pathlib import Path
 
 import httpx
 
-from . import config, media
+from . import config, context, media
 from .library import set_meta
 from .transcript import format_lines
 
@@ -46,11 +46,6 @@ def parse_speakers(value):
     if low > high:
         raise TranscribeError(f"invalid speaker range: {value}")
     return low, high
-
-
-def vocabulary(cfg, prompt):
-    """Global vocabulary first: Whisper drops the start of an over-long prompt."""
-    return ", ".join(p for p in (cfg.get("WHISPER_INITIAL_PROMPT"), prompt) if p)
 
 
 def prepare_input(audio, dual_track, workdir):
@@ -173,7 +168,8 @@ def transcribe(cfg, *, folder=None, file=None, engine=None, prompt="", speakers=
     span = parse_speakers(speakers)
     language = cfg.get("WHISPER_LANGUAGE") if language is None else language
     model = model or (cfg.get("VOXTRAL_MODEL") if engine == "voxtral" else cfg.get("WHISPER_MODEL"))
-    vocab = vocabulary(cfg, prompt)
+    context.check_config(cfg)
+    vocab = context.vocabulary(folder, prompt=prompt) if folder else context.vocabulary(prompt=prompt)
     if len(vocab) > PROMPT_WARN_CHARS:
         out(f"Vocabulary is {len(vocab)} chars — Whisper keeps only ~220 tokens, the start is dropped")
 

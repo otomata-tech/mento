@@ -1,6 +1,8 @@
 import httpx
 import pytest
 
+from mento import context
+
 from mento import transcribe as tr
 from mento.library import read_meta
 from mento.media import ffmpeg
@@ -15,9 +17,10 @@ def test_parse_speakers():
             tr.parse_speakers(bad)
 
 
-def test_vocabulary_puts_global_terms_first(cfg):
-    assert tr.vocabulary(cfg, "l'URSSAF, DSN") == "Claude, Oto, l'URSSAF, DSN"
-    assert tr.vocabulary(cfg, "") == "Claude, Oto"
+def test_old_config_key_must_move_to_mento_md(cfg):
+    cfg.values["WHISPER_INITIAL_PROMPT"] = "Claude"
+    with pytest.raises(context.ContextError, match="MENTO.md"):
+        tr.transcribe(cfg, file="x.mp3", out=lambda _: None)
 
 
 def test_voxtral_request_and_speaker_names(cfg, tmp_path):

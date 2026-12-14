@@ -28,6 +28,7 @@ def recording(cfg, session):
     system = np.concatenate([silence(2), tone(12, 880), silence(16), tone(15, 660)])
     (folder / "mic.pcm").write_bytes(mic.tobytes())
     (folder / "system.pcm").write_bytes(system.tobytes())
+    (folder / "MENTO.md").write_text("Claude, Oto\n", encoding="utf-8")  # frozen at start
     session.write(status="recording", folder=str(folder))
     return folder
 
@@ -50,7 +51,8 @@ def test_cut_point_picks_the_quietest_frame():
 
 def test_pieces_cut_at_silence_with_local_speaker(cfg, session, recording):
     calls = []
-    lv = live.Live(recording, cfg, engine="voxtral", prompt="DSN", language="fr",
+    live.context.inject(recording, "DSN")
+    lv = live.Live(recording, cfg, engine="voxtral", language="fr",
                    runner=fake_runner(calls), session=session)
     paths, end = lv.next_piece()
     assert 14 * SAMPLE_RATE < end <= 15 * SAMPLE_RATE  # within the silence at 14-15 s
@@ -112,11 +114,10 @@ def test_new_process_resumes_after_offset(cfg, session, recording):
 
 def test_start_live_spawns_once(session, recording):
     spawned = []
-    folder, started = control.start_live(session, "whisperx", None, "DSN", "fr",
+    folder, started = control.start_live(session, "whisperx", None, "fr",
                                          spawn=lambda *a, **kw: spawned.append(a))
     assert started and folder == recording
-    assert spawned == [("mento.live", recording, "--engine", "whisperx",
-                        "--prompt", "DSN", "--language", "fr")]
+    assert spawned == [("mento.live", recording, "--engine", "whisperx", "--language", "fr")]
     _, started = control.start_live(session, "voxtral", spawn=lambda *a, **kw: spawned.append(a))
     assert not started and len(spawned) == 1
 
@@ -187,13 +188,12 @@ def test_whisperx_pieces_are_short_and_follow_on(cfg, session, recording):
 
 def test_context_is_read_again_before_each_piece(cfg, session, recording):
     calls = []
-    lv = live.Live(recording, cfg, engine="voxtral", prompt="DSN", runner=fake_runner(calls),
-                   session=session)
+    lv = live.Live(recording, cfg, engine="voxtral", runner=fake_runner(calls), session=session)
     lv.transcribe_piece(*lv.next_piece())
-    live.context_file(recording).write_text("Acme, Marie Dupont\n", encoding="utf-8")
+    live.context.inject(recording, "Acme, Marie Dupont")
     lv.transcribe_piece(*lv.next_piece())
-    assert calls[0]["vocab"] == "Claude, Oto, DSN"
-    assert calls[1]["vocab"] == "Claude, Oto, DSN, Acme, Marie Dupont"
+    assert calls[0]["vocab"] == "Claude, Oto"
+    assert calls[1]["vocab"] == "Claude, Oto, Acme, Marie Dupont"
 
 
 class FakePusher:
@@ -205,8 +205,13 @@ class FakePusher:
             self.fail -= 1
             raise RuntimeError("HTTP 502")
         self.sent.append((first_seq, list(lines), status))
-        self.context = "Acme"
+        self.context = self.page
         return first_seq + len(lines)
+
+    page = "Acme"
+
+    def set_context(self, text):
+        self.page = self.context = text
 
 
 def test_lines_are_pushed_once_and_bring_back_the_page_context(cfg, session, recording):
@@ -223,3 +228,14 @@ def test_lines_are_pushed_once_and_bring_back_the_page_context(cfg, session, rec
                            (1, ["[00:15] Alexis: piece 2"], "done")]
     assert lv.push_error is None and lv.pushed == 2
     assert calls[1]["vocab"] == "Claude, Oto, Acme"  # context set on the page
+    assert live.context.injected(recording) == "Acme"
+
+
+def test_context_injected_before_the_first_send_goes_to_the_page(cfg, session, recording):
+    pusher = FakePusher()
+    pusher.page = ""
+    live.context.inject(recording, "DSN")
+    lv = live.Live(recording, cfg, engine="voxtral", runner=fake_runner([]), session=session,
+                   pusher=pusher)
+    lv.push(force=True)
+    assert pusher.page == "DSN" and live.context.injected(recording) == "DSN"

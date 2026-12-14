@@ -7,8 +7,9 @@ import sys
 import time
 from pathlib import Path
 
-from . import __version__, control, library
+from . import __version__, context, control, library
 from .config import KEYS, SECRET_KEYS, Config, state_dir
+from .context import ContextError
 from .devices import DeviceError
 from .live import LiveError, check_ready, engine_and_model
 from .media import MediaError
@@ -21,7 +22,7 @@ REC_HELP = "recording: id (folder name), a unique prefix or part of it, or 'last
 DATES = "Dates: YYYY-MM-DD or Nd (7d = last 7 days). Times: SS, MM:SS or H:MM:SS."
 
 ERRORS = (library.UsageError, control.ControlError, TranscribeError, TrimError, PushError,
-          MediaError, DeviceError, LiveError)
+          MediaError, DeviceError, LiveError, ContextError)
 
 
 def fmt(seconds):
@@ -38,6 +39,7 @@ def live_engine(cfg, args):
 
 
 def cmd_start(cfg, session, args):
+    context.check_config(cfg)
     # Live by default (LIVE=1): when it cannot run, the recording starts all the same and
     # says why; asked with --live, it is an error before anything starts
     live = args.live or (cfg.get("LIVE") == "1" and not args.no_live)
@@ -54,8 +56,13 @@ def cmd_start(cfg, session, args):
     if not state.get("system_audio"):
         print("! No system audio device: only the mic is recorded "
               "(macOS: install BlackHole or Background Music)")
+    used = context.freeze(folder, Path.cwd())
+    if args.prompt:
+        context.inject(folder, args.prompt)
+    print("● Context  " + (", ".join(str(p) for p in used) if used else "no MENTO.md")
+          + (" + --prompt" if args.prompt else ""))
     if live:
-        control.start_live(session, engine, model, args.prompt or "", args.language)
+        control.start_live(session, engine, model, args.language)
         print(f"● Live transcript  {folder / 'live.txt'}")
 
 
@@ -105,11 +112,13 @@ def cmd_status(cfg, session, args):
 def cmd_live(cfg, session, args):
     from . import live
     engine, model = live_engine(cfg, args)
-    folder, started = control.start_live(session, engine, model, args.prompt or "", args.language)
+    if args.prompt:
+        context.inject(current_folder(session), args.prompt)
+    folder, started = control.start_live(session, engine, model, args.language)
     if started:
         print(f"● Live transcription started ({engine}, {model}, a piece every "
               f"~{live.PIECES[engine][1]} s)", file=sys.stderr)
-    elif args.prompt or args.language or args.engine or args.model:
+    elif args.language or args.engine or args.model:
         print("! Live transcription already runs: its settings are kept", file=sys.stderr)
     path = live.live_file(folder)
     shown = 0
@@ -127,18 +136,21 @@ def cmd_live(cfg, session, args):
         print(f"! {st['error']}", file=sys.stderr)
 
 
-def cmd_context(cfg, session, args):
-    """Shows or sets the context of the live transcript of the recording in progress."""
-    from . import live
+def current_folder(session):
     st = session.read()
     if session.status() not in ("recording", "paused") or not st:
         raise control.ControlError(f"no recording in progress ({session.status()})")
-    folder = Path(st["folder"])
-    if args.text is None:
-        print(live.read_context(folder))
+    return Path(st["folder"])
+
+
+def cmd_context(cfg, session, args):
+    """Shows the vocabulary of the recording in progress, or injects a context."""
+    folder = current_folder(session)
+    if not args.text:
+        print(context.vocabulary(folder))
         return
     text = " ".join(args.text).strip()
-    live.context_file(folder).write_text(text + "\n", encoding="utf-8")
+    context.inject(folder, text)
     if cfg.get("LIVE_PUSH") == "1":
         from .push import LivePush
         LivePush(folder, cfg.get("MENTO_API_TOKEN"), cfg.get("MENTO_API_URL")).set_context(text)
@@ -276,7 +288,8 @@ def build_parser():
     def engine_args(p, prefix=""):
         p.add_argument("--engine", choices=ENGINES, help=f"{prefix}engine (default: TRANSCRIBE_ENGINE)")
         p.add_argument("--model", help=f"{prefix}model (default: WHISPER_MODEL or VOXTRAL_MODEL)")
-        p.add_argument("--prompt", help=f"{prefix}vocabulary, added to WHISPER_INITIAL_PROMPT")
+        p.add_argument("--prompt", help="context injected into the meeting (as 'mento context'), "
+                                        "after the MENTO.md files")
         p.add_argument("--language", help=f"{prefix}language (default: WHISPER_LANGUAGE)")
 
     p = add("start", cmd_start, "start recording",
@@ -300,13 +313,15 @@ def build_parser():
             epilog="Example:\n  mento live -f --prompt \"Acme, DSN\" --language fr")
     p.add_argument("-f", "--follow", action="store_true", help="keep printing until the recording stops")
     engine_args(p)
-    p = add("context", cmd_context, "show or set the context of the live transcript",
-            "Vocabulary of the meeting in progress (names, products, acronyms, subject), read\n"
-            "again before each live piece, on top of WHISPER_INITIAL_PROMPT and --prompt:\n"
-            "context.txt in the recording folder, and the page on mento.cc with LIVE_PUSH=1.\n"
-            "Without text, prints it; an empty string clears it.",
+    p = add("context", cmd_context, "show or inject the context of the meeting in progress",
+            "Context of a meeting = the words its transcription should know (names, products,\n"
+            "acronyms), in three layers: the global MENTO.md (config dir), the local MENTO.md of\n"
+            "the directory 'mento start' is run from (both frozen into the recording at start),\n"
+            "then the context injected here — or on the recording's page on mento.cc with\n"
+            "LIVE_PUSH=1. The live transcript reads it again before each piece, the final\n"
+            "transcription uses it too. Without text, prints the whole vocabulary.",
             epilog="Example:\n  mento context \"Acme, URSSAF, DSN, Marie Dupont\"")
-    p.add_argument("text", nargs="*", default=None, help="the new context (replaces the previous one)")
+    p.add_argument("text", nargs="*", help="the context to inject (replaces the previous injection)")
     add("tray", cmd_tray, "panel icon: start, pause, stop, recent recordings")
 
     p = add("transcribe", cmd_transcribe, "transcribe a recording or a media file",
@@ -316,8 +331,8 @@ def build_parser():
             epilog="Example:\n  mento transcribe last --prompt \"Acme, DSN, Marie Dupont\" --speakers 3")
     p.add_argument("rec", nargs="?", help=f"{REC_HELP}, or a media file path")
     p.add_argument("--engine", choices=ENGINES, help="default: TRANSCRIBE_ENGINE (whisperx)")
-    p.add_argument("--prompt", help="vocabulary (names, products, acronyms), added to WHISPER_INITIAL_PROMPT; "
-                                    "30-50 terms max")
+    p.add_argument("--prompt", help="vocabulary (names, products, acronyms), after the recording's MENTO.md "
+                                    "and injected context; 30-50 terms in all")
     p.add_argument("--speakers", help="participants, local speaker included: N or MIN-MAX (WhisperX)")
     p.add_argument("--language", help="force the language (default: WHISPER_LANGUAGE)")
     p.add_argument("--model", help="model (default: WHISPER_MODEL or VOXTRAL_MODEL)")

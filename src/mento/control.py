@@ -57,7 +57,7 @@ def start(session, recordings_dir, spawn=spawn_recorder):
     return folder, session.read()
 
 
-def start_live(session, engine, model=None, prompt="", language=None, spawn=spawn_detached):
+def start_live(session, engine, model=None, language=None, spawn=spawn_detached):
     """Starts live transcription of the recording in progress; False if it already runs."""
     from .live import is_running, mark_starting
     if session.status() not in ("recording", "paused"):
@@ -68,8 +68,6 @@ def start_live(session, engine, model=None, prompt="", language=None, spawn=spaw
     args = ["--engine", engine]
     if model:
         args += ["--model", model]
-    if prompt:
-        args += ["--prompt", prompt]
     if language is not None:
         args += ["--language", language]
     mark_starting(folder)

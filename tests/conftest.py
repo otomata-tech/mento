@@ -8,7 +8,18 @@ from mento.session import Session
 @pytest.fixture
 def cfg(tmp_path):
     return Config({**DEFAULTS, "RECORDINGS_DIR": str(tmp_path / "rec"), "LOCAL_SPEAKER": "Alexis",
-                   "WHISPER_INITIAL_PROMPT": "Claude, Oto", "HF_TOKEN": "hf", "MISTRAL_API_KEY": "mk"})
+                   "HF_TOKEN": "hf", "MISTRAL_API_KEY": "mk"})
+
+
+@pytest.fixture(autouse=True)
+def global_mento_md(tmp_path, monkeypatch):
+    """The global MENTO.md, in a temporary config dir."""
+    from mento import context
+    path = tmp_path / "config" / "MENTO.md"
+    path.parent.mkdir()
+    path.write_text("# Vocabulaire\nClaude, Oto\n", encoding="utf-8")
+    monkeypatch.setattr(context, "global_file", lambda: path)
+    return path
 
 
 @pytest.fixture
