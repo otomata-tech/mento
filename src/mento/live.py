@@ -11,10 +11,10 @@ of TRANSCRIBE_ENGINE unless told otherwise:
 - voxtral: the Mistral API, for a machine without WhisperX; a piece every ~10-20 s.
 Lines carry the recording's clock, pauses excluded, like the final transcript.
 
-Context: the vocabulary of WHISPER_INITIAL_PROMPT, the --prompt of the launch,
-context.txt in the recording folder (`mento context`, rewritten at will during
-the meeting) and, with LIVE_PUSH=1, the context set on the recording's page on
-mento.cc. It is read again before each piece.
+Context (see context.py): the MENTO.md frozen into the recording folder at start,
+then what is injected during the meeting (`mento context`, or the field of the
+recording's page on mento.cc, which lands in the same context.txt). It is read
+again before each piece.
 
 With LIVE_PUSH=1, each line is also sent to mento.cc (push.LivePush), where the
 recording's page shows it; a failed send is retried, it never stalls the transcript.
@@ -29,7 +29,7 @@ The process keeps its progress in live.json (heartbeat, offset, last error),
 so `mento live` can tell it is alive and a new one resumes where it stopped.
 It quits when the recording stops: the last seconds are left to the final
 transcript.
-Usage: python -m mento.live <folder> [--engine E] [--model M] [--prompt P] [--language L]
+Usage: python -m mento.live <folder> [--engine E] [--model M] [--language L]
 """
 
 import argparse
@@ -46,7 +46,7 @@ from pathlib import Path
 import httpx
 import numpy as np
 
-from . import config, transcribe
+from . import config, context, transcribe
 from .recorder import SAMPLE_RATE
 from .session import Session
 from .transcript import classify, fmt_stamp, is_local
@@ -114,15 +114,6 @@ def frame_levels(samples):
     frames = samples[: len(samples) // FRAME * FRAME].astype(np.float64).reshape(-1, FRAME) / 32768
     power = (frames ** 2).mean(axis=1)
     return [float(10 * np.log10(p)) if p else -120.0 for p in power]
-
-
-def context_file(folder):
-    return Path(folder) / "context.txt"
-
-
-def read_context(folder):
-    path = context_file(folder)
-    return path.read_text(encoding="utf-8").strip() if path.exists() else ""
 
 
 def cut_point(levels, min_s, max_s):
@@ -197,14 +188,14 @@ class LocalWhisper:
 
 
 class Live:
-    def __init__(self, folder, cfg, *, engine=None, model=None, prompt="", language=None,
+    def __init__(self, folder, cfg, *, engine=None, model=None, language=None,
                  runner=None, session=None, pusher=None):
+        context.check_config(cfg)
         self.folder = Path(folder)
         self.cfg = cfg
         self.engine, self.model = engine_and_model(cfg, engine, model)
         self.min_s, self.max_s = PIECES[self.engine]
-        self.prompt = prompt
-        self.vocab = transcribe.vocabulary(cfg, prompt)
+        self.vocab = context.vocabulary(self.folder)
         self.language = cfg.get("WHISPER_LANGUAGE") if language is None else language
         if runner is None:
             runner = self.voxtral if self.engine == "voxtral" else LocalWhisper(cfg, self.model)
@@ -223,6 +214,7 @@ class Live:
         self.pushed = st.get("pushed", 0)  # lines of live.txt mento.cc has
         self.push_error = None
         self.pushed_at = 0.0
+        self.page_context = None  # last context seen on the recording's page
 
     def voxtral(self, wav, cfg, previous="", **kw):
         # A short timeout: a stuck call would stall the live transcript, the piece is retried
@@ -271,14 +263,8 @@ class Live:
         return paths, self.offset + cut_point(list(levels), self.min_s, self.max_s) * FRAME
 
     def current_vocab(self):
-        """Vocabulary of the next piece: config, launch prompt, context.txt, page on mento.cc."""
-        parts = [self.prompt, read_context(self.folder), self.pusher.context if self.pusher else ""]
-        seen, terms = set(), []
-        for part in parts:
-            if part and part not in seen:
-                seen.add(part)
-                terms.append(part)
-        self.vocab = transcribe.vocabulary(self.cfg, ", ".join(terms))
+        """Vocabulary of the next piece: frozen MENTO.md, then what was injected."""
+        self.vocab = context.vocabulary(self.folder)
         return self.vocab
 
     def transcribe_piece(self, paths, end):
@@ -318,10 +304,21 @@ class Live:
             return
         try:
             self.pushed = self.pusher.send(lines[self.pushed:], self.pushed, status)
+            self.sync_context()
             self.push_error = None
         except Exception as e:  # noqa: BLE001 — the transcript goes on, the lines are sent again
             self.push_error = f"{type(e).__name__}: {e}"
         self.pushed_at = time.time()
+
+    def sync_context(self):
+        """The page's context field and `mento context` are one injected context: a change made
+        on the page is written here; at the first send, one injected here goes to the page."""
+        page, local = self.pusher.context, context.injected(self.folder)
+        if self.page_context is None and not page and local:
+            self.pusher.set_context(local)
+        elif page != self.page_context and page != local:
+            context.inject(self.folder, page)
+        self.page_context = self.pusher.context
 
     def lines(self, segments, mic_db, sys_db):
         start_s = self.offset / SAMPLE_RATE
@@ -390,11 +387,10 @@ def main():
     parser.add_argument("folder", type=Path)
     parser.add_argument("--engine")
     parser.add_argument("--model")
-    parser.add_argument("--prompt", default="")
     parser.add_argument("--language")
     args = parser.parse_args()
     live = Live(args.folder, config.Config.load(), engine=args.engine, model=args.model,
-                prompt=args.prompt, language=args.language)
+                language=args.language)
     try:
         live.run()
     except Exception as e:  # noqa: BLE001 — reported through live.json

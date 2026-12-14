@@ -43,7 +43,8 @@ tu sais de la réunion (agenda, mission, invitation).
 mento transcribe <rec> --prompt "Acme, URSSAF, DSN, Marie Dupont" --speakers 3 --language fr
 ```
 
-- `--prompt` s'ajoute au vocabulaire global de la config ; 30 à 50 termes max
+- `--prompt` s'ajoute au contexte de l'enregistrement (ses `MENTO.md` figés et ce qui a été
+  injecté, voir « Contexte ») ; 30 à 50 termes en tout
   (Whisper ne garde que ~220 tokens).
 - `--speakers` est le réglage qui améliore le plus la diarization : compte tous
   les participants, Alexis compris. Voxtral ne le prend pas.
@@ -73,6 +74,20 @@ mento transcribe <rec> --prompt "Acme, URSSAF, DSN, Marie Dupont" --speakers 3 -
 mento start [--live | --no-live] | pause | resume | stop [--trim] | status [--json]
 ```
 
+## Contexte d'une réunion
+
+Les mots que la transcription doit connaître (noms, produits, sigles), en trois couches :
+1. `MENTO.md` global (`~/.config/mento/MENTO.md`) : le vocabulaire de toujours ;
+2. `MENTO.md` local : celui du dossier d'où `mento start` est lancé (le dossier d'une
+   mission). Les deux sont figés dans l'enregistrement au démarrage ;
+3. l'injection pendant la réunion : `mento context "…"` (ou `--prompt` au lancement), ou le
+   champ contexte de la page de l'enregistrement sur mento.cc, qui écrit au même endroit.
+
+Termes séparés par des virgules ou des retours à la ligne ; titres `#`, puces et
+`<!-- commentaires -->` ignorés. Le live le relit avant chaque morceau, la transcription
+finale s'en sert aussi. Pour une mission suivie souvent, propose à Alexis un `MENTO.md` dans
+son dossier plutôt que de réinjecter à chaque réunion.
+
 ## Suivre une réunion en direct
 
 Le live démarre avec chaque enregistrement (`LIVE=1`, la valeur par défaut ; `--no-live`
@@ -80,13 +95,13 @@ pour s'en passer). S'il ne peut pas tourner, l'enregistrement part quand même e
 
 ```bash
 mento live                                     # affiche live.txt (le lance s'il ne tourne pas)
-mento context "Acme, URSSAF, DSN, Marie Dupont"   # contexte de la réunion en cours
-mento context                                  # le relire
+mento context "Acme, URSSAF, DSN, Marie Dupont"   # injecte le contexte de la réunion en cours
+mento context                                  # affiche tout le vocabulaire en vigueur
 ```
 
-**Donne le contexte dès que tu sais de quelle réunion il s'agit** : vocabulaire de la
-mission, noms des participants, sujet (30 termes au plus). Il est relu avant chaque morceau,
-en plus de `WHISPER_INITIAL_PROMPT` ; `mento context` le remplace (pas d'ajout). Avec
+**Injecte le contexte dès que tu sais de quelle réunion il s'agit**, s'il manque aux
+`MENTO.md` : noms des participants, sujet, vocabulaire de la mission (30 termes au plus).
+`mento context` remplace l'injection précédente (pas d'ajout). Avec
 `LIVE_PUSH=1`, le live part aussi sur la page de l'enregistrement sur mento.cc, où Alexis
 peut lire le direct et changer le contexte.
 

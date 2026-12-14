@@ -30,7 +30,7 @@ def test_errors_exit_1(tmp_path, monkeypatch, capsys):
 
 
 def test_config_roundtrip_keeps_quotes():
-    values = {"LOCAL_SPEAKER": "Alexis", "WHISPER_INITIAL_PROMPT": 'Claude, l\'IA, "Oto"'}
+    values = {"LOCAL_SPEAKER": 'Alexis "l\'IA"', "MENTO_API_URL": 'https://x/"a"'}
     assert config.parse(config.dump(values)) == values
 
 
@@ -51,6 +51,7 @@ def test_start_runs_live_by_default_and_records_without_it(cfg, session, monkeyp
     from mento import cli
     started, lives = [], []
     folder = cfg.recordings_dir / "x"
+    folder.mkdir()
     monkeypatch.setattr(cli.control, "start", lambda s, d: (started.append(1), (folder, {"system_audio": True}))[1])
     monkeypatch.setattr(cli.control, "start_live", lambda *a: lives.append(a))
     monkeypatch.setattr(cli, "live_engine", lambda c, a: ("whisperx", "large-v3-turbo"))

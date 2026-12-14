@@ -49,10 +49,24 @@ pause; `live.txt` grows in the recording folder (`mento live -f` follows it). Sa
 `whisperx` keeps a faster-whisper model (`LIVE_MODEL`, large-v3-turbo) loaded for the
 whole meeting (the one shipped with the WhisperX tool, nothing leaves the machine) and
 gives it the end of the text already transcribed; `voxtral` sends pieces of ~10-20 s to
-Mistral. `mento context "Acme, DSN, Marie Dupont"` sets the meeting's vocabulary, read
-again before each piece. With `LIVE_PUSH=1`, the lines also go to the recording's page on
-[mento.cc](https://mento.cc), where the context can be changed too. Live lines tell
+Mistral. The context is read again before each piece (see below). With `LIVE_PUSH=1`, the
+lines also go to the recording's page on [mento.cc](https://mento.cc), where the context can
+be changed too. Live lines tell
 `LOCAL_SPEAKER` from `OTHERS` only; the diarized `transcript.txt` is still made after `stop`.
+
+## Context
+
+The words a meeting's transcription should know (names, products, acronyms), in three layers,
+like `CLAUDE.md` files:
+
+1. global `MENTO.md`, in the config dir (`~/.config/mento/MENTO.md` on Linux);
+2. local `MENTO.md`, in the directory `mento start` is run from (a project's folder). Both
+   are frozen into the recording folder at start;
+3. injected during the meeting: `mento context "Acme, DSN, Marie Dupont"` (or `--prompt` at
+   start), or the context field of the recording's page on mento.cc — the same place.
+
+Terms are separated by commas or line breaks; `#` headings, list bullets and
+`<!-- comments -->` are ignored. The live transcript and the final one both use it.
 
 ## Commands
 
@@ -63,7 +77,7 @@ Every read command takes `--json`; every command takes `--help`.
 |---------|-------------|
 | `start [--no-live]` / `pause` / `resume` / `stop [--trim]` | Record in the background (pauses excluded) |
 | `live [-f]` | Live transcript of the recording in progress (`--engine`, `--model`, `--prompt`, `--language`) |
-| `context [TEXT]` | Show or set the vocabulary of the live transcript |
+| `context [TEXT]` | Inject the context of the meeting in progress; without text, show its vocabulary |
 | `status [--json]` | State and duration |
 | `tray` | Panel icon: start, pause, stop, recent recordings |
 | `transcribe [rec\|file]` | `--engine`, `--prompt`, `--speakers N\|MIN-MAX`, `--language`, `--model` |
