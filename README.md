@@ -32,13 +32,25 @@ the CI runs the test suite, but capture has not been tried on real hardware yet.
 
 ## Transcription
 
-Two engines, chosen with `--engine` or `TRANSCRIBE_ENGINE`:
+Three engines, chosen with `--engine`, `mento engine <name>`, the panel icon's
+*Transcription* menu, or `TRANSCRIBE_ENGINE`:
 
-- **WhisperX** (default, local): install it apart, it brings PyTorch and pins its own
+- **local** (nothing leaves the machine, ships with mento): Whisper in mento's own
+  process — [mlx-whisper](https://pypi.org/project/mlx-whisper/) on the GPU of an Apple
+  Silicon Mac, [faster-whisper](https://pypi.org/project/faster-whisper/) on the CPU
+  (int8) elsewhere. Model `LOCAL_MODEL`, `large-v3-turbo` by default (~1.6 GB, downloaded
+  from Hugging Face on first use). No diarization: the mic track gives `LOCAL_SPEAKER`,
+  the rest is `OTHERS` (`UNKNOWN` when no remote side played).
+- **WhisperX** (local, diarized): install it apart, it brings PyTorch and pins its own
   Python — `uv tool install whisperx --python 3.12`. Diarization needs a HuggingFace
   token (`HF_TOKEN`) and the conditions of `pyannote/speaker-diarization-community-1`
   accepted. Fast with an NVIDIA GPU; `WHISPER_DEVICE=cpu` otherwise (slow).
-- **Voxtral** (Mistral API, `MISTRAL_API_KEY`): no GPU needed; the audio is sent to Mistral.
+- **Voxtral** (Mistral API, `MISTRAL_API_KEY`, diarized): no GPU needed; the audio is
+  sent to Mistral.
+
+Without `TRANSCRIBE_ENGINE`, mento uses WhisperX when it is installed and an NVIDIA GPU
+is there (`nvidia-smi`), else `local`. An engine asked for and unavailable is an error,
+never silently replaced.
 
 On dual-track recordings, the local speaker (`LOCAL_SPEAKER`) is pinned from the mic
 track; diarization only tells the remote speakers apart.
@@ -46,10 +58,11 @@ track; diarization only tells the remote speakers apart.
 **Live transcript**, with every recording (`LIVE=1`, the default; `mento start --no-live`
 to skip it): a process follows the tracks and transcribes a piece every ~3-6 s, cut at a
 pause; `live.txt` grows in the recording folder (`mento live -f` follows it). Same engines:
-`whisperx` keeps a faster-whisper model (`LIVE_MODEL`, large-v3-turbo) loaded for the
-whole meeting (the one shipped with the WhisperX tool, nothing leaves the machine) and
-gives it the end of the text already transcribed; `voxtral` sends pieces of ~10-20 s to
-Mistral. The context is read again before each piece (see below). With `LIVE_PUSH=1`, the
+`local` keeps its model loaded for the whole meeting and transcribes a piece every
+~10-20 s; `whisperx` keeps a faster-whisper model (`LIVE_MODEL`, large-v3-turbo) loaded
+on the GPU (the one shipped with the WhisperX tool), a piece every ~3-6 s; both give the
+model the end of the text already transcribed, nothing leaves the machine. `voxtral`
+sends pieces of ~10-20 s to Mistral. The context is read again before each piece (see below). With `LIVE_PUSH=1`, the
 lines also go to the recording's page on [mento.cc](https://mento.cc), where the context can
 be changed too. Live lines tell
 `LOCAL_SPEAKER` from `OTHERS` only; the diarized `transcript.txt` is still made after `stop`.
@@ -88,6 +101,7 @@ Every read command takes `--json`; every command takes `--help`.
 | `path` / `open` / `rename rec NAME` | Folder path, file manager, rename to `<date>_NAME` |
 | `trim [rec]` | Detect the end of the conversation and cut |
 | `push [rec] [--with-audio]` | Store on [mento.cc](https://mento.cc) for sharing and agent access |
+| `engine [auto\|local\|whisperx\|voxtral]` | Show or set the transcription engine |
 | `setup` / `install [--uninstall]` | Settings; desktop integration and Claude plugin |
 
 ## Output

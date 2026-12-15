@@ -30,17 +30,24 @@ commande : il amène PyTorch et impose sa version de Python.
   Dossier d'état privé (`platformdirs.user_runtime_dir`).
 - `devices.py` : micro par défaut + loopback du haut-parleur par défaut (moniteur
   Pulse/PipeWire, WASAPI) ; macOS : BlackHole / Background Music, sinon micro seul.
-- `transcribe.py` : WhisperX (commande) ou Voxtral (API Mistral, `diarize`,
-  `context_bias`) → segments → `transcript.py` fixe `LOCAL_SPEAKER` d'après la piste micro.
+- `transcribe.py` : moteur `local` (`local_whisper.py`, dans le processus : mlx-whisper sur
+  Mac Apple Silicon, faster-whisper CPU int8 ailleurs, `LOCAL_MODEL` large-v3-turbo, pas de
+  diarization), WhisperX (commande) ou Voxtral (API Mistral, `diarize`, `context_bias`) →
+  segments → `transcript.label` fixe `LOCAL_SPEAKER` d'après la piste micro, `OTHERS` pour
+  les segments non diarisés. `resolve_engine` : `TRANSCRIBE_ENGINE`, sinon whisperx si
+  l'outil et `nvidia-smi` sont là, sinon local. `mento engine` / menu de l'icône
+  (« Transcription ») écrivent `TRANSCRIBE_ENGINE` par `config.store`.
 - `live.py` : transcription live, processus détaché (`control.start_live`) qui suit
-  `mic.pcm`/`system.pcm`, coupe au point le plus calme (whisperx 3-6 s, voxtral 10-20 s,
-  `PIECES`) → `live.txt` ; lancé avec chaque enregistrement (`LIVE=1`). Contexte relu à
+  `mic.pcm`/`system.pcm`, coupe au point le plus calme (whisperx 3-6 s, local et voxtral
+  10-20 s, `PIECES`) → `live.txt` ; lancé avec chaque enregistrement (`LIVE=1`). Contexte relu à
   chaque morceau (`context.py`) : `MENTO.md` global et local figés au démarrage, puis
-  l'injection (`context.txt` : `mento context`, `--prompt`, page mento.cc) ; whisperx
-  reçoit aussi la fin du texte déjà transcrit. `LIVE_PUSH=1` : `push.LivePush` envoie les
+  l'injection (`context.txt` : `mento context`, `--prompt`, page mento.cc) ; local et whisperx
+  reçoivent aussi la fin du texte déjà transcrit. `LIVE_PUSH=1` : `push.LivePush` envoie les
   lignes (`POST /recordings/{id}/live`, idempotent par seq) et rapporte le contexte de la page.
+  Moteur local : `InProcessWhisper`, modèle chargé au démarrage dans le fil de la boucle.
   Moteur whisperx : `whisper_worker.py` tourne sous le Python de l'outil WhisperX
-  (`transcribe.whisperx_python`) et garde faster-whisper chargé ; voxtral : l'API. Sortie (`LOCAL_SPEAKER` / `OTHERS` via `transcript.classify` sur tout
+  (`transcribe.whisperx_python`) et garde faster-whisper chargé (il importe
+  `local_whisper.py` depuis son dossier) ; voxtral : l'API. Sortie (`LOCAL_SPEAKER` / `OTHERS` via `transcript.classify` sur tout
   l'historique des niveaux) ; progression et heartbeat dans `live.json`. Ouvre et ferme
   les pistes à chaque lecture (le recorder les supprime au stop), s'arrête au stop.
 - `library.py` : list/show/cat/search/rename, `meta.json`. `push.py` : API mento.
@@ -50,6 +57,10 @@ commande : il amène PyTorch et impose sa version de Python.
 
 ## Pièges
 
+- `local_whisper.py` n'importe aucun module mento (chargé aussi par `whisper_worker.py`
+  sous un autre Python). mlx-whisper déclare torch en dépendance sans l'importer pour
+  transcrire. Ses streams MLX sont liés au fil qui les crée : charger et transcrire dans
+  le même fil.
 - `whisper_worker.py` : le WAV est lu à la main (le décodeur PyAV de faster-whisper casse
   sur la version que WhisperX épingle) et `import torch` précède faster-whisper sur cuda
   (CTranslate2 ne trouve pas seul le cuBLAS des roues nvidia-*).

@@ -70,7 +70,8 @@ def test_pipeline_writes_transcript_and_meta(cfg, monkeypatch):
         return [{"start": 0.5, "end": 1.5, "speaker": "SPEAKER_00", "text": " Bonjour l'équipe"}]
 
     monkeypatch.setitem(tr.RUNNERS, "whisperx", fake)
-    path = tr.transcribe(cfg, folder=folder, prompt="DSN", speakers="2-4", out=lambda _: None)
+    path = tr.transcribe(cfg, folder=folder, engine="whisperx", prompt="DSN", speakers="2-4",
+                         out=lambda _: None)
     assert path.read_text(encoding="utf-8") == "[00:00] SPEAKER_00: Bonjour l'équipe\n"
     assert calls["speakers"] == (2, 4) and calls["vocab"] == "Claude, Oto, DSN"
     meta = read_meta(folder)["transcription"]
@@ -80,3 +81,69 @@ def test_pipeline_writes_transcript_and_meta(cfg, monkeypatch):
 def test_unknown_engine(cfg):
     with pytest.raises(tr.TranscribeError, match="unknown engine"):
         tr.transcribe(cfg, folder=cfg.recordings_dir, engine="nope")
+
+
+@pytest.mark.parametrize("setting, which, expected", [
+    ("", {"whisperx", "nvidia-smi"}, "whisperx"),  # WhisperX can use an NVIDIA GPU
+    ("", {"whisperx"}, "local"),                   # no GPU: WhisperX would crawl
+    ("", {"nvidia-smi"}, "local"),
+    ("voxtral", {"whisperx", "nvidia-smi"}, "voxtral"),
+    ("whisperx", set(), "whisperx"),  # asked for: its own error if it is missing
+])
+def test_engine_resolution(cfg, monkeypatch, setting, which, expected):
+    cfg.values["TRANSCRIBE_ENGINE"] = setting
+    monkeypatch.setattr(tr.shutil, "which", lambda name: f"/bin/{name}" if name in which else None)
+    assert tr.resolve_engine(cfg) == expected
+    assert tr.resolve_engine(cfg, "local") == "local"
+
+
+def test_local_engine_pins_the_local_speaker_and_others(cfg, monkeypatch):
+    """No diarization: the mic track gives LOCAL_SPEAKER, the rest is OTHERS."""
+    folder = cfg.recordings_dir / "20261119_local"
+    folder.mkdir()
+    ffmpeg("-f", "lavfi", "-i", "sine=f=300:d=6", "-filter_complex",
+           "[0:a]volume='if(lt(t,3),1,0)':eval=frame[l];[0:a]volume='if(lt(t,3),0,1)':eval=frame[r];"
+           "[l][r]join=inputs=2:channel_layout=stereo[out]", "-map", "[out]",
+           "-metadata", f"comment={tr.config.DUAL_TRACK_TAG}", str(folder / "audio.mp3"))
+    seen = {}
+
+    class Whisper:
+        def segments(self, audio, *, language=None, prompt=None):
+            seen.update(samples=len(audio), language=language, prompt=prompt)
+            yield {"start": 0.2, "end": 2.5, "text": " Bonjour."}
+            yield {"start": 3.5, "end": 5.5, "text": " Salut."}
+
+    monkeypatch.setattr(tr.local_whisper, "load", lambda model: seen.update(model=model) or Whisper())
+    printed = []
+    path = tr.transcribe(cfg, folder=folder, engine="local", language="fr", out=printed.append)
+    assert path.read_text(encoding="utf-8") == "[00:00] Alexis: Bonjour.\n[00:03] OTHERS: Salut.\n"
+    assert seen["model"] == "large-v3-turbo" and seen["language"] == "fr"
+    assert seen["prompt"] == "Claude, Oto" and 5.5 * 16000 < seen["samples"] < 6.5 * 16000
+    assert "Bonjour." in printed
+    meta = read_meta(folder)["transcription"]
+    assert meta["engine"] == "local" and meta["dual_track"] is True
+
+
+def test_local_engine_errors(monkeypatch):
+    monkeypatch.setattr(tr.importlib.util, "find_spec", lambda name: None)
+    with pytest.raises(tr.TranscribeError, match="not installed"):
+        tr.load_local("small")
+    monkeypatch.setattr(tr, "check_local", lambda: None)
+    monkeypatch.setattr(tr.local_whisper, "uses_mlx", lambda: True)
+    with pytest.raises(tr.TranscribeError, match="unknown model for mlx-whisper"):
+        tr.load_local("nope")
+
+
+def test_local_whisper_reads_the_prepared_wav(tmp_path):
+    from mento import local_whisper
+    wav = tr.prepare_input(make_tone(tmp_path), False, tmp_path)
+    samples = local_whisper.load_wav(wav)
+    assert samples.dtype == "float32" and len(samples) == 16000 and 0.1 < abs(samples).max() <= 1
+    with pytest.raises(ValueError, match="16 kHz"):
+        local_whisper.load_wav(make_tone(tmp_path))
+
+
+def make_tone(tmp_path):
+    path = tmp_path / "tone.wav"
+    ffmpeg("-f", "lavfi", "-i", "sine=d=1", "-ar", "48000", str(path))
+    return path

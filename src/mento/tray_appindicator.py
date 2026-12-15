@@ -21,7 +21,7 @@ from gi.repository import GLib, Gtk  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from tray_core import Model  # noqa: E402
+from tray_core import TRANSCRIPTION, Model  # noqa: E402
 
 ICONS = HERE / "icons"
 
@@ -41,12 +41,14 @@ class Tray:
         self.status_item = Gtk.MenuItem(label="…", sensitive=False)
         self.actions = {name: self.item(label, name) for name, label in (
             ("start", "Start recording"), ("pause", "Pause"), ("resume", "Resume"), ("stop", "Stop"))}
+        self.engine_item = Gtk.MenuItem(label="Transcription")
+        self.engine_choices = self.transcription_menu()
         self.recent_item = Gtk.MenuItem(label="Recent recordings")
         open_last = self.item("Open last recording", "open")
         quit_item = Gtk.MenuItem(label="Quit icon")
         quit_item.connect("activate", lambda _: Gtk.main_quit())
         for it in (self.status_item, Gtk.SeparatorMenuItem(), *self.actions.values(),
-                   Gtk.SeparatorMenuItem(), self.recent_item, open_last,
+                   Gtk.SeparatorMenuItem(), self.engine_item, self.recent_item, open_last,
                    Gtk.SeparatorMenuItem(), quit_item):
             menu.append(it)
         menu.show_all()
@@ -61,6 +63,41 @@ class Tray:
         it = Gtk.MenuItem(label=label)
         it.connect("activate", lambda _: self.run_bg(action))
         return it
+
+    def transcription_menu(self):
+        sub, group, choices = Gtk.Menu(), None, {}
+        for choice, label in TRANSCRIPTION:
+            it = Gtk.RadioMenuItem.new_with_label_from_widget(group, label)
+            group = it
+            it.connect("toggled", self.choose, choice)
+            sub.append(it)
+            choices[choice] = it
+        sub.show_all()
+        self.engine_item.set_submenu(sub)
+        self.syncing = False
+        return choices
+
+    def sync_transcription(self):
+        """The radio items follow the setting, whoever changed it (menu, CLI)."""
+        self.model.refresh_engine()
+        self.syncing = True  # set_active fires "toggled"
+        for choice, it in self.engine_choices.items():
+            it.set_label(self.model.transcription_label(choice))
+            it.set_sensitive(self.model.can_choose(choice))
+            it.set_active(self.model.transcription() == choice)
+        self.syncing = False
+
+    def choose(self, item, choice):
+        if self.syncing or not item.get_active():
+            return
+
+        def work():
+            ok, msg = self.model.set_transcription(choice)
+            if not ok:
+                subprocess.run(["notify-send", "mento", msg])
+            GLib.idle_add(self.sync_transcription)
+
+        threading.Thread(target=work, daemon=True).start()
 
     def run_bg(self, action):
         self.busy = True
@@ -86,6 +123,7 @@ class Tray:
         self.indicator.set_icon_full(model.icon_name(), model.status)
         self.indicator.set_label(model.elapsed(), "00:00:00")
         self.status_item.set_label(model.summary())
+        self.sync_transcription()
         warning = model.new_warning()
         if warning:
             subprocess.run(["notify-send", "mento", warning])

@@ -6,8 +6,8 @@ description: Enregistrements de réunions d'Alexis (CLI mento) — retrouver, li
 # mento
 
 CLI (Linux, macOS, Windows) qui enregistre les réunions (micro à gauche, audio
-système à droite) et les transcrit : WhisperX en local, ou Voxtral (API Mistral)
-sur une machine sans carte graphique. Il s'arrête au transcript : les minutes, la
+système à droite) et les transcrit : sur le poste (moteur `local`, sans diarization,
+ou WhisperX avec une carte NVIDIA) ou par Voxtral (API Mistral). Il s'arrête au transcript : les minutes, la
 synthèse et le classement sont faits par la session Claude qui a le contexte de la
 mission. Le stockage et le partage passent, en option, par le service en ligne mento.cc.
 
@@ -47,10 +47,13 @@ mento transcribe <rec> --prompt "Acme, URSSAF, DSN, Marie Dupont" --speakers 3 -
   injecté, voir « Contexte ») ; 30 à 50 termes en tout
   (Whisper ne garde que ~220 tokens).
 - `--speakers` est le réglage qui améliore le plus la diarization : compte tous
-  les participants, Alexis compris. Voxtral ne le prend pas.
+  les participants, Alexis compris. Seul WhisperX le prend.
+- Le moteur par défaut est `TRANSCRIBE_ENGINE` (`mento engine` l'affiche) ; non réglé :
+  whisperx si l'outil WhisperX et une carte NVIDIA sont là, sinon `local`.
+  `local` ne diarise pas : la piste micro donne `LOCAL_SPEAKER`, le reste est `OTHERS`
+  (tout `UNKNOWN` sans son distant) ; à toi d'attribuer les répliques d'après le contenu.
 - `--engine voxtral` envoie l'audio à Mistral (`MISTRAL_API_KEY`) : à éviter pour
-  une réunion confidentielle sans l'accord d'Alexis. Le moteur par défaut est
-  `TRANSCRIBE_ENGINE` (whisperx).
+  une réunion confidentielle sans l'accord d'Alexis.
 - Plusieurs minutes de GPU : lance-la en arrière-plan. Les réglages sont gardés
   dans `meta.json` (`show` les affiche) ; relancer écrase le transcript.
 
@@ -106,14 +109,14 @@ mento context                                  # affiche tout le vocabulaire en 
 peut lire le direct et changer le contexte.
 
 `live.txt` (dans `mento path`) grossit toutes les ~3 à 6 s avec whisperx (modèle
-`LIVE_MODEL`, large-v3-turbo par défaut ; ~10 à 20 s avec voxtral) :
+`LIVE_MODEL`, large-v3-turbo par défaut ; ~10 à 20 s avec `local` et voxtral) :
 `[mm:ss] Alexis: …` / `[mm:ss] OTHERS: …` (`UNKNOWN` tant qu'aucun son distant n'est
 passé ou en présentiel). Les interlocuteurs distants ne sont pas distingués en direct.
 Pour recevoir le flux en direct, lance `mento live -f` sous l'outil Monitor (ou
 en arrière-plan) : chaque ligne arrive comme un événement pendant que tu continues, et
 la commande s'arrête seule au stop. Jamais au premier plan : elle bloque jusqu'à la fin
 de la réunion. Pour un coup d'œil ponctuel : `mento live` (sans `-f`). Le moteur est celui
-de `TRANSCRIBE_ENGINE` : whisperx tourne sur le poste (modèle chargé une fois) ; avec
+de `TRANSCRIBE_ENGINE` : `local` et whisperx tournent sur le poste (modèle chargé une fois) ; avec
 `--engine voxtral`, l'audio va chez Mistral, même réserve de confidentialité qu'en
 transcription. Après `stop`, la transcription
 diarisée se lance comme d'habitude ; `live.txt` n'en tient pas lieu.

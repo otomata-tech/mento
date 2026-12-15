@@ -1,7 +1,7 @@
 [project]
 name = "mento"
-version = "3.5.0"
-description = "Record meetings (mic and system audio on separate tracks) and transcribe them with speaker diarization."
+version = "3.6.0"
+description = "Record meetings (mic and system audio on separate tracks) and transcribe them, on this computer or with diarization."
 readme = "README.md"
 license = "MIT"
 authors = [{ name = "Alexis Laporte" }]
@@ -12,6 +12,9 @@ dependencies = [
     "imageio-ffmpeg>=0.5",
     "platformdirs>=4",
     "httpx>=0.27",
+    # The local engine (local_whisper.py): MLX on Apple Silicon, CTranslate2 on the CPU elsewhere
+    "faster-whisper>=1.1; sys_platform != 'darwin' or platform_machine != 'arm64'",
+    "mlx-whisper>=0.4.2; sys_platform == 'darwin' and platform_machine == 'arm64'",
     # Panel icon on Windows and macOS; Linux uses AppIndicator from the system Python
     "pystray>=0.19; sys_platform != 'linux'",
     "pillow>=10; sys_platform != 'linux'",

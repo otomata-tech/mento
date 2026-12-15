@@ -63,7 +63,7 @@ def run_pystray():
     from PIL import Image
 
     from .cli import open_path
-    from .tray_core import Model
+    from .tray_core import TRANSCRIPTION, Model
 
     if not single_instance():
         print("mento tray is already running", file=sys.stderr)
@@ -87,6 +87,22 @@ def run_pystray():
             threading.Thread(target=work, daemon=True).start()
         return run
 
+    def choose(choice):
+        def run(icon, _item):
+            def work():
+                ok, msg = model.set_transcription(choice)
+                if not ok:
+                    icon.notify(msg, "mento")
+                icon.update_menu()
+            threading.Thread(target=work, daemon=True).start()
+        return run
+
+    def transcription_items():
+        return [pystray.MenuItem(lambda _, c=choice: model.transcription_label(c), choose(choice),
+                                 checked=lambda _, c=choice: model.transcription() == c,
+                                 enabled=lambda _, c=choice: model.can_choose(c), radio=True)
+                for choice, _label in TRANSCRIPTION]
+
     def recent_items():
         rows = model.recent()
         if not rows:
@@ -96,6 +112,7 @@ def run_pystray():
 
     def update(icon):
         model.refresh()
+        model.refresh_engine()
         icon.icon = image(model.icon_name())
         icon.title = f"mento — {model.summary()}"
         warning = model.new_warning()
@@ -110,6 +127,7 @@ def run_pystray():
           for name, label in (("start", "Start recording"), ("pause", "Pause"),
                               ("resume", "Resume"), ("stop", "Stop"))),
         pystray.Menu.SEPARATOR,
+        pystray.MenuItem("Transcription", pystray.Menu(transcription_items)),
         pystray.MenuItem("Recent recordings", pystray.Menu(recent_items)),
         pystray.MenuItem("Open last recording", action("open")),
         pystray.Menu.SEPARATOR,

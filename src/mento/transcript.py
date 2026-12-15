@@ -5,7 +5,8 @@ left channel and the system audio on the right. For those, segments where
 the mic is active — beyond what the speakers leak into it — are attributed
 to the local speaker, overriding the diarization, which only guesses from the
 mixed voice and often mislabels short replies. Remote speakers keep their
-labels.
+labels; without diarization (the local engine, the live transcript), they are
+OTHERS, and every line is UNKNOWN when no remote side played.
 """
 
 import array
@@ -19,6 +20,8 @@ FRAME = SAMPLE_RATE // 10  # 100 ms
 ACTIVE_DB = 20.0  # a frame is active this far above its channel's noise floor
 BLEED_MARGIN_DB = 10.0  # local speech must beat the speaker leak by this much
 MIN_REMOTE_ACTIVITY = 0.05  # below this, nothing plays remotely: in-room meeting
+OTHERS = "OTHERS"  # remote speakers, not told apart
+UNKNOWN = "UNKNOWN"
 
 
 def load_channels(audio):
@@ -73,6 +76,13 @@ def is_local(frames, start, end):
     return n_active > 0 and sum(local[i] for i in span) >= n_active / 2
 
 
+def label(frames, start, end, local_speaker, speaker=None):
+    """Speaker of a segment: the local one when the mic carries it, else its diarized label."""
+    if frames and is_local(frames, start, end):
+        return local_speaker
+    return speaker or (OTHERS if frames else UNKNOWN)
+
+
 def fmt_stamp(seconds):
     h, rest = divmod(int(seconds), 3600)
     m, s = divmod(rest, 60)
@@ -88,8 +98,6 @@ def format_lines(segments, audio, dual_track, local_speaker):
         if not text:
             continue
         start = seg.get("start", 0)
-        speaker = seg.get("speaker") or "UNKNOWN"
-        if frames and is_local(frames, start, seg.get("end", start)):
-            speaker = local_speaker
+        speaker = label(frames, start, seg.get("end", start), local_speaker, seg.get("speaker"))
         lines.append(f"[{fmt_stamp(start)}] {speaker}: {text}")
     return lines

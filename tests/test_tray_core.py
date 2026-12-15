@@ -1,0 +1,50 @@
+import json
+import subprocess
+
+from mento import tray_core
+
+
+class FakeModel(tray_core.Model):
+    """A Model whose CLI answers `engine` from a dict."""
+
+    def __init__(self, engine, mistral):
+        super().__init__(["mento"])
+        self.answer = {"engine": engine, "setting": "auto", "mistral": mistral}
+        self.calls = []
+
+    def call(self, *args):
+        self.calls.append(args)
+        if args[:2] == ("engine", "--json"):
+            return subprocess.CompletedProcess(args, 0, json.dumps(self.answer), "")
+        self.answer["engine"] = {"auto": "whisperx"}.get(args[1], args[1])
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+
+def test_transcription_choice_follows_the_engine():
+    model = FakeModel("whisperx", mistral=True)
+    model.refresh_engine()
+    assert model.transcription() == "here"  # whisperx and local both run on this computer
+    assert model.set_transcription("here") == (True, "") and model.calls == [("engine", "--json")]
+
+    assert model.set_transcription("voxtral")[0]
+    assert model.calls[1] == ("engine", "voxtral") and model.transcription() == "voxtral"
+    model.set_transcription("here")
+    assert model.calls[3] == ("engine", "auto")  # the engine mento picks here, not forced to local
+    assert model.transcription() == "here"
+
+
+def test_mistral_is_greyed_out_without_a_key():
+    model = FakeModel("local", mistral=False)
+    model.refresh_engine()
+    assert not model.can_choose("voxtral") and model.can_choose("here")
+    assert model.transcription_label("voxtral") == tray_core.NO_MISTRAL
+
+
+def test_engine_is_read_again_only_after_a_while(monkeypatch):
+    model = FakeModel("local", mistral=True)
+    model.refresh_engine()
+    model.refresh_engine()
+    assert len(model.calls) == 1
+    monkeypatch.setattr(tray_core, "ENGINE_TTL", -1)
+    model.refresh_engine()
+    assert len(model.calls) == 2
