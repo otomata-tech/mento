@@ -87,18 +87,45 @@ mento refine <rec> --prompt "Acme, URSSAF, DSN, Marie Dupont" --speakers 3 --lan
    des participants de la réunion est dans `mento show <rec> --json`
    (`transcription.participants`, et `participants` pour ceux déclarés) : pars d'elle pour
    nommer chaque voix, et dis-le quand une attribution reste incertaine.
-2. Rédiger minutes ou synthèse là où vit le projet (documentation du projet, Drive, dépôt), jamais dans
-   le dossier de l'enregistrement, dont le transcript reste la source brute.
-3. Donner un nom parlant : `mento rename <rec> point_client_onboarding`
+2. Donner un nom parlant : `mento rename <rec> point_client_onboarding`
    (`[a-z0-9_]`, 50 caractères, le préfixe de date est conservé). Un enregistrement lancé
    avec des participants porte déjà leurs noms (`20261215_camille_roux`) : renomme-le
    d'après le sujet si c'est plus parlant.
-4. Si l'utilisateur veut partager ou garder la réunion en ligne : `mento push <rec>`
-   (`--with-audio` pour le mp3) l'envoie sur mento.cc (avec `LIVE_PUSH=1`, le transcript
-   y est déjà, à l'arrêt comme après un affinage). Le push est idempotent :
-   le relancer met à jour. La synthèse et le lien de partage passent ensuite par le
-   serveur MCP `mento` que déclare ce plugin (connexion par le compte mento.cc de l'utilisateur au
-   premier usage, `/mcp`) : il sert aussi à retrouver une réunion déjà en ligne.
+3. Si l'utilisateur garde ses réunions sur mento.cc, l'y mettre si elle n'y est pas : avec
+   `LIVE_PUSH=1`, le transcript y est déjà (à l'arrêt comme après un affinage) ; sinon
+   `mento push <rec>` (`--with-audio` pour le mp3), idempotent : le relancer met à jour.
+   Une réunion enregistrée depuis le navigateur y est déjà.
+4. **Finaliser la fiche sur mento.cc**, par le serveur MCP `mento` que déclare ce plugin
+   (connexion par le compte mento.cc de l'utilisateur au premier usage, `/mcp`). mento.cc
+   n'écrit rien lui-même : c'est toi qui as le contexte du projet.
+   - **En-tête** : `headline` op=write, `title` = un titre court et parlant (le sujet, pas
+     la date ni le nom du dossier ; il s'affiche à la place du titre technique), `summary`
+     = quelques lignes tirées du contexte du projet (l'enjeu, ce qui a été décidé, la
+     suite). Une réunion avec en-tête est « finalisée ».
+   - **Minutes** : `minutes` op=write (nom `minutes`), en markdown : qui a dit quoi, les
+     décisions, les actions (qui, quoi, pour quand). Elles sont attachées à la réunion et
+     faites pour être partagées avec ses participants : rien de ce qui ne regarde que
+     l'utilisateur (stratégie, jugements, contexte interne du projet).
+   - La réunion se retrouve par `recording` op=search (titre, mots du transcript) ou
+     op=list ; une réunion venue du navigateur porte son id dans `meta.json` (`mento_id`).
+5. **La synthèse** (ce que la réunion change pour le projet) va là où vit le projet
+   (documentation du projet, Drive, dépôt) : jamais sur mento.cc, jamais dans le dossier
+   de l'enregistrement, dont le transcript reste la source brute.
+6. Partager ou envoyer, seulement sur demande de l'utilisateur : `share` op=create (par
+   défaut les minutes seules, 30 jours ; le transcript et l'audio seulement sur demande
+   expresse) ; `export_url` (document `minutes:minutes` ou `transcript`, format `pdf` ou
+   `md`) rend une URL de 15 minutes d'un PDF mis en page (logo, en-tête, date, durée,
+   participants) à télécharger aussitôt pour le joindre à un e-mail.
+
+### Finaliser les anciennes réunions
+
+À la demande de l'utilisateur, `recording` op=list `has=["transcript"]` `lacks=["headline"]`
+liste les réunions à finaliser (filtre « À finaliser » de la page). Pour chacune :
+retrouver le projet dont elle relève (titre, participants), lire le transcript
+(`transcript`, par tranches pour une longue réunion), puis poser l'en-tête et les minutes
+comme ci-dessus. Les minutes nommées `synthese` (ancien nom des minutes sur mento.cc) sont
+des minutes : les garder telles quelles, la réunion n'a alors besoin que de son en-tête.
+Demande à l'utilisateur avant d'en traiter beaucoup d'un coup.
 
 ## Réunions enregistrées depuis le navigateur
 

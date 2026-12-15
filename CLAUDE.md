@@ -135,8 +135,9 @@ commande : il amène PyTorch et impose sa version de Python.
   Valider avec `claude plugin validate .`.
 - `push` et `pull` suivent le contrat de l'API mento (`/api/v1`, Bearer `MENTO_API_TOKEN`,
   erreurs RFC 9457, `PushError.status`) : PUT by-ref idempotent, transcript en text/plain,
-  audio par URL S3 signée dans les deux sens (Cloudflare plafonne les corps à 100 Mo). Les
-  synthèses sont écrites par l'agent (MCP mento ou ses propres outils).
+  audio par URL S3 signée dans les deux sens (Cloudflare plafonne les corps à 100 Mo).
+  L'en-tête et les minutes sont écrits par l'agent par le MCP de mento.cc ; la synthèse
+  va dans la documentation du projet.
 - Release : l'étiquette `vX.Y.Z` doit être la version de `pyproject.toml` (sinon le build
   échoue) ; elle se pose sur master après fusion : `git tag vX.Y.Z <sha> && git push origin
   vX.Y.Z`. Installateurs non signés (pas de Developer ID Apple ni de certificat Windows).
