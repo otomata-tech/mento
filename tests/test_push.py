@@ -147,4 +147,4 @@ def test_live_push_sends_the_transcript_without_audio(folder):
     assert [(m, p) for m, p, _ in calls] == [
         ("PUT", "/api/v1/recordings/by-ref/20261118_point_client_onboarding"),
         ("PUT", "/api/v1/recordings/rec_1/transcript")]
-    assert calls[1][2] == b"[00:01] Alexis: Bonjour\n"
+    assert calls[1][2] == (folder / "transcript.txt").read_bytes()
