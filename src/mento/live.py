@@ -16,17 +16,21 @@ Lines carry the recording's clock, pauses excluded, like the final transcript.
 
 Context (see context.py): the MENTO.md frozen into the recording folder at start,
 then what is injected during the meeting (`mento context`, or the field of the
-recording's page on mento.cc, which lands in the same context.txt). It is read
+recording's page on mento.cc, which lands in the same context.txt), and the
+participants (declared in meta.json, or a `Participants :` line). It is read
 again before each piece.
 
 With LIVE_PUSH=1, each line is also sent to mento.cc (push.LivePush), where the
 recording's page shows it; a failed send is retried, it never stalls the transcript.
+The page's context and participants fields come back with each send.
 
 Speakers: the mic track tells the local speaker apart from the others, using
 the levels of the whole recording so far (see transcript.classify). Remote
 speakers are not told apart live — diarization labels change from one piece
-to the next — so they are OTHERS, and UNKNOWN while no remote side played.
-The diarized transcript.txt is still made after `stop` by `mento transcribe`.
+to the next — so they carry the name of the only remote participant, or a
+common label (transcript.REMOTE) when there are several or none; UNKNOWN while
+no remote side played. The diarized transcript.txt is still made after `stop`
+by `mento transcribe`.
 
 The process keeps its progress in live.json (heartbeat, offset, last error),
 so `mento live` can tell it is alive and a new one resumes where it stopped.
@@ -52,7 +56,7 @@ import numpy as np
 from . import config, context, local_whisper, transcribe
 from .recorder import SAMPLE_RATE
 from .session import Session
-from .transcript import classify, fmt_stamp, label
+from .transcript import classify, fmt_stamp, label, remote_label
 
 FRAME = SAMPLE_RATE // 10  # 100 ms, the frame of transcript.classify
 # (min, max) length of a piece: it is sent once max seconds are pending, cut at the
@@ -225,11 +229,11 @@ class Live:
         self.cfg = cfg
         self.engine, self.model = engine_and_model(cfg, engine, model)
         self.min_s, self.max_s = PIECES[self.engine]
-        self.vocab = context.vocabulary(self.folder)
         self.language = cfg.get("WHISPER_LANGUAGE") if language is None else language
         self.runner = runner or self.make_runner()
         self.session = session or Session(config.state_dir())
         self.local_speaker = cfg.get("LOCAL_SPEAKER")
+        self.read_context()
         self.mic_db, self.sys_db = [], []
         st = read_state(self.folder) or {}
         self.offset = st.get("offset", 0)  # samples already transcribed
@@ -243,6 +247,7 @@ class Live:
         self.push_error = None
         self.pushed_at = 0.0
         self.page_context = None  # last context seen on the recording's page
+        self.page_participants = None  # last participants seen on the recording's page
 
     def make_runner(self):
         if self.engine == "voxtral":
@@ -297,9 +302,12 @@ class Live:
         levels = np.maximum.reduce([frame_levels(t) for t in window])
         return paths, self.offset + cut_point(list(levels), self.min_s, self.max_s) * FRAME
 
-    def current_vocab(self):
-        """Vocabulary of the next piece: frozen MENTO.md, then what was injected."""
+    def read_context(self):
+        """Vocabulary and remote label of the next piece: frozen MENTO.md, participants, then
+        what was injected."""
         self.vocab = context.vocabulary(self.folder)
+        self.participants = context.participants(self.folder)
+        self.remote = remote_label(self.participants, self.local_speaker)
         return self.vocab
 
     def transcribe_piece(self, paths, end):
@@ -313,7 +321,7 @@ class Live:
                 write_wav(piece, tracks)
                 wav = transcribe.prepare_input(piece, len(tracks) > 1, tmp)
                 segments = self.runner(wav, self.cfg, model=self.model, language=self.language,
-                                       vocab=self.current_vocab(), previous=self.previous,
+                                       vocab=self.read_context(), previous=self.previous,
                                        speakers=None,
                                        log_path=self.folder / "voxtral-live.log", out=lambda _: None)
             lines = self.lines(segments, mic_db, sys_db)
@@ -340,6 +348,7 @@ class Live:
         try:
             self.pushed = self.pusher.send(lines[self.pushed:], self.pushed, status)
             self.sync_context()
+            self.sync_participants()
             self.push_error = None
         except Exception as e:  # noqa: BLE001 — the transcript goes on, the lines are sent again
             self.push_error = f"{type(e).__name__}: {e}"
@@ -355,6 +364,18 @@ class Live:
             context.inject(self.folder, page)
         self.page_context = self.pusher.context
 
+    def sync_participants(self):
+        """The same for the page's participants field and the participants declared here.
+        None: the server does not know participants yet."""
+        page, local = self.pusher.participants, context.declared(self.folder)
+        if page is None:
+            return
+        if self.page_participants is None and not page and local:
+            self.pusher.set_participants(local)
+        elif page != self.page_participants and page != local:
+            context.declare(self.folder, page)
+        self.page_participants = self.pusher.participants
+
     def lines(self, segments, mic_db, sys_db):
         start_s = self.offset / SAMPLE_RATE
         frames = classify(self.mic_db + mic_db, self.sys_db + sys_db) if sys_db else None
@@ -364,7 +385,8 @@ class Live:
             if not text:
                 continue
             start, end = start_s + seg.get("start", 0), start_s + seg.get("end", 0)
-            lines.append(f"[{fmt_stamp(start)}] {label(frames, start, end, self.local_speaker)}: {text}")
+            speaker = label(frames, start, end, self.local_speaker, remote=self.remote)
+            lines.append(f"[{fmt_stamp(start)}] {speaker}: {text}")
         return lines
 
     # ── Loop ─────────────────────────────────────────────────────────────────
@@ -376,7 +398,8 @@ class Live:
     def write_state(self, status):
         state = {"status": status, "pid": os.getpid(), "offset": self.offset,
                  "transcribed_s": round(self.offset / SAMPLE_RATE), "engine": self.engine,
-                 "model": self.model, "prompt": self.vocab, "pushed": self.pushed}
+                 "model": self.model, "prompt": self.vocab, "participants": self.participants,
+                 "pushed": self.pushed}
         if self.error:
             state["error"] = self.error
         if self.push_error:

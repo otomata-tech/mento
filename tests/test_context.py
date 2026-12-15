@@ -27,3 +27,26 @@ def test_recording_without_frozen_context_uses_the_files_of_now(tmp_path):
     folder.mkdir()
     assert context.vocabulary(folder, cwd=tmp_path) == "Claude, Oto"
     assert context.vocabulary(cwd=tmp_path, prompt="DSN") == "Claude, Oto, DSN"
+
+
+def test_participants_lines_are_names_and_terms():
+    text = "Acme\n- Participants : Camille Roux, Jean Martin\nDSN. participant: Lucie"
+    assert context.participant_lines(text) == ["Camille Roux", "Jean Martin", "Lucie"]
+    assert context.terms(text) == ["Acme", "Camille Roux", "Jean Martin", "DSN", "Lucie"]
+
+
+def test_participants_declared_then_given_then_from_the_context(tmp_path):
+    folder = tmp_path / "rec"
+    folder.mkdir()
+    (folder / "MENTO.md").write_text("Acme\nParticipants : Jean Martin\n", encoding="utf-8")
+    context.declare(folder, ["Camille Roux", "camille roux"])
+    context.inject(folder, "DSN\nParticipants : Lucie, Jean Martin")
+    assert context.declared(folder) == ["Camille Roux"]
+    assert context.participants(folder, names=["Paul"]) == ["Camille Roux", "Paul", "Jean Martin", "Lucie"]
+    assert context.vocabulary(folder) == "Acme, Jean Martin, Camille Roux, DSN, Lucie"
+
+
+def test_names_from_the_command_line():
+    assert context.parse_names(["Camille Roux, Jean Martin", "Lucie", "jean martin"]) == [
+        "Camille Roux", "Jean Martin", "Lucie"]
+    assert context.parse_names(None) == []

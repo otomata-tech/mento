@@ -33,22 +33,27 @@ commande : il amène PyTorch et impose sa version de Python.
 - `transcribe.py` : moteur `local` (`local_whisper.py`, dans le processus : mlx-whisper sur
   Mac Apple Silicon, faster-whisper CPU int8 ailleurs, `LOCAL_MODEL` large-v3-turbo, pas de
   diarization), WhisperX (commande) ou Voxtral (API Mistral, `diarize`, `context_bias`) →
-  segments → `transcript.label` fixe `LOCAL_SPEAKER` d'après la piste micro, `OTHERS` pour
-  les segments non diarisés. `resolve_engine` : `TRANSCRIBE_ENGINE`, sinon whisperx si
+  segments → `transcript.label` fixe `LOCAL_SPEAKER` d'après la piste micro, `REMOTE`
+  (« Interlocuteurs ») pour les segments non diarisés ; `name_remote` met le nom du seul
+  participant distant quand la diarisation ne trouve qu'une voix distante. `resolve_engine` : `TRANSCRIBE_ENGINE`, sinon whisperx si
   l'outil et `nvidia-smi` sont là, sinon local. `mento engine` / menu de l'icône
   (« Transcription ») écrivent `TRANSCRIBE_ENGINE` par `config.store`.
 - `live.py` : transcription live, processus détaché (`control.start_live`) qui suit
   `mic.pcm`/`system.pcm`, coupe au point le plus calme (whisperx 3-6 s, local et voxtral
   10-20 s, `PIECES`) → `live.txt` ; lancé avec chaque enregistrement (`LIVE=1`). Contexte relu à
   chaque morceau (`context.py`) : `MENTO.md` global et local figés au démarrage, puis
-  l'injection (`context.txt` : `mento context`, `--prompt`, page mento.cc) ; local et whisperx
+  l'injection (`context.txt` : `mento context`, `--prompt`, page mento.cc), et les participants
+  (`context.participants` : déclarés dans `meta.json` par `--with` ou la page, puis lignes
+  `Participants : …`) ; local et whisperx
   reçoivent aussi la fin du texte déjà transcrit. `LIVE_PUSH=1` : `push.LivePush` envoie les
-  lignes (`POST /recordings/{id}/live`, idempotent par seq) et rapporte le contexte de la page.
+  lignes (`POST /recordings/{id}/live`, idempotent par seq) et rapporte le contexte et les
+  participants de la page (`participants` absent = serveur plus ancien, pas de synchro).
   Moteur local : `InProcessWhisper`, modèle chargé au démarrage dans le fil de la boucle.
   Moteur whisperx : `whisper_worker.py` tourne sous le Python de l'outil WhisperX
   (`transcribe.whisperx_python`) et garde faster-whisper chargé (il importe
-  `local_whisper.py` depuis son dossier) ; voxtral : l'API. Sortie (`LOCAL_SPEAKER` / `OTHERS` via `transcript.classify` sur tout
-  l'historique des niveaux) ; progression et heartbeat dans `live.json`. Ouvre et ferme
+  `local_whisper.py` depuis son dossier) ; voxtral : l'API. Sortie : `LOCAL_SPEAKER` / côté distant via `transcript.classify` sur tout
+  l'historique des niveaux, le côté distant au nom du seul participant distant, sinon
+  `Interlocuteurs` ; progression et heartbeat dans `live.json`. Ouvre et ferme
   les pistes à chaque lecture (le recorder les supprime au stop), s'arrête au stop.
 - `library.py` : list/show/cat/search/rename, `meta.json`. `push.py` : API mento.
 - `tray.py` : Linux → `tray_appindicator.py` sous le Python système (PyGObject) ;
@@ -83,7 +88,9 @@ commande : il amène PyTorch et impose sa version de Python.
   micro est actif (trames de 100 ms, au-dessus du bruit de fond et de la fuite des
   haut-parleurs). Sans audio distant (présentiel), diarization seule.
 - Transcripts : `[mm:ss]`, `[h:mm:ss]` au-delà d'une heure ; les anciens laissaient les
-  minutes dépasser 59, `library.LINE_RE` lit les deux.
+  minutes dépasser 59, `library.LINE_RE` lit les deux. L'orateur peut contenir des espaces
+  (nom d'un participant) ; les anciens disaient `OTHERS` là où les nouveaux disent
+  `Interlocuteurs` : simple étiquette, lue comme une autre.
 - Plugin : Claude Code le met en cache **par version** ; toute modification de la skill
   exige d'incrémenter `version` dans `.claude-plugin/plugin.json` (et `pyproject.toml`).
   Valider avec `claude plugin validate .`.

@@ -2,8 +2,8 @@
 
 A recording is a folder of the recordings dir holding audio.mp3, the tracks
 of a recording in progress (mic.pcm) or transcript.txt. Its id is the folder
-name. meta.json keeps what is known about it: start time, duration,
-transcription settings.
+name. meta.json keeps what is known about it: start time, duration, declared
+participants, transcription settings.
 """
 
 import datetime as dt
@@ -164,6 +164,18 @@ def fold(text):
     return "".join(c for c in nfkd if not unicodedata.combining(c)).casefold()
 
 
+def slug_of(names):
+    """A rename NAME from people's names: 'Camille Roux' → 'camille_roux', 50 chars at most,
+    cut between words; '' when nothing is left."""
+    slug = ""
+    for word in re.findall(r"[a-z0-9]+", fold(" ".join(names))):
+        longer = f"{slug}_{word}" if slug else word
+        if len(longer) > 50:
+            break
+        slug = longer
+    return slug
+
+
 # ── Formatting ───────────────────────────────────────────────────────────────
 
 def fmt_time(seconds):
@@ -246,6 +258,7 @@ def do_show(root, args):
     info = summary(folder)
     meta = read_meta(folder)
     info["files"] = sorted(p.name for p in folder.iterdir() if p.is_file())
+    info["participants"] = meta.get("participants", [])
     info["transcription"] = meta.get("transcription")
     info["speakers"] = speaker_stats(read_lines(folder))
     if args.json:
@@ -254,14 +267,19 @@ def do_show(root, args):
     print(f"  duration  {fmt_duration(info['duration_s'])}{' (trimmed)' if info['trimmed'] else ''}")
     print(f"  state     {info['state']}")
     print(f"  files     {', '.join(info['files'])}")
+    if info["participants"]:
+        print(f"  with      {', '.join(info['participants'])}")
     tr = info["transcription"]
     if tr:
         print("  transcription")
-        for key in ("transcribed_at", "engine", "model", "language", "speakers", "prompt", "dual_track"):
+        for key in ("transcribed_at", "engine", "model", "language", "speakers", "participants",
+                    "prompt", "dual_track"):
             value = tr.get(key)
-            if value not in (None, ""):
+            if value not in (None, "", []):
                 if isinstance(value, bool):
                     value = "yes" if value else "no"
+                if isinstance(value, list):
+                    value = ", ".join(value)
                 print(f"    {key:<14} {value}")
     if info["speakers"]:
         print("  speakers (lines, ≈ talk time)")

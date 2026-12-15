@@ -63,7 +63,7 @@ def test_pieces_cut_at_silence_with_local_speaker(cfg, session, recording):
 
     assert calls[0]["vocab"] == "Claude, Oto, DSN" and calls[0]["language"] == "fr"
     lines = live.live_file(recording).read_text(encoding="utf-8").splitlines()
-    assert lines == ["[00:01] OTHERS: piece 1", "[00:15] Alexis: piece 2"]
+    assert lines == ["[00:01] Interlocuteurs: piece 1", "[00:15] Alexis: piece 2"]
 
 
 def test_silent_piece_is_not_sent(cfg, session, recording):
@@ -237,8 +237,9 @@ def test_context_is_read_again_before_each_piece(cfg, session, recording):
 
 
 class FakePusher:
-    def __init__(self, fail=0):
+    def __init__(self, fail=0, participants=None):
         self.sent, self.fail, self.context = [], fail, ""
+        self.page_participants, self.participants = participants, None
 
     def send(self, lines, first_seq, status="running"):
         if self.fail:
@@ -246,12 +247,16 @@ class FakePusher:
             raise RuntimeError("HTTP 502")
         self.sent.append((first_seq, list(lines), status))
         self.context = self.page
+        self.participants = self.page_participants
         return first_seq + len(lines)
 
     page = "Acme"
 
     def set_context(self, text):
         self.page = self.context = text
+
+    def set_participants(self, names):
+        self.page_participants = self.participants = list(names)
 
 
 def test_lines_are_pushed_once_and_bring_back_the_page_context(cfg, session, recording):
@@ -264,7 +269,7 @@ def test_lines_are_pushed_once_and_bring_back_the_page_context(cfg, session, rec
     lv.push(force=True)
     lv.transcribe_piece(*lv.next_piece())
     lv.push("done", force=True)
-    assert pusher.sent == [(0, ["[00:01] OTHERS: piece 1"], "running"),
+    assert pusher.sent == [(0, ["[00:01] Interlocuteurs: piece 1"], "running"),
                            (1, ["[00:15] Alexis: piece 2"], "done")]
     assert lv.push_error is None and lv.pushed == 2
     assert calls[1]["vocab"] == "Claude, Oto, Acme"  # context set on the page
@@ -279,3 +284,36 @@ def test_context_injected_before_the_first_send_goes_to_the_page(cfg, session, r
                    pusher=pusher)
     lv.push(force=True)
     assert pusher.page == "DSN" and live.context.injected(recording) == "DSN"
+
+
+def test_single_participant_names_the_remote_side_live(cfg, session, recording):
+    live.context.declare(recording, ["Camille Roux"])
+    lv = live.Live(recording, cfg, engine="voxtral", runner=fake_runner([]), session=session)
+    lv.transcribe_piece(*lv.next_piece())
+    lines = live.live_file(recording).read_text(encoding="utf-8").splitlines()
+    assert lines == ["[00:01] Camille Roux: piece 1"]
+    live.context.inject(recording, "Participants : Jean Martin")  # a second one: common label
+    lv.read_context()
+    assert lv.participants == ["Camille Roux", "Jean Martin"] and lv.remote == "Interlocuteurs"
+
+
+def test_participants_follow_the_page(cfg, session, recording):
+    live.context.declare(recording, ["Camille Roux"])
+    pusher = FakePusher(participants=[])
+    lv = live.Live(recording, cfg, engine="voxtral", runner=fake_runner([]), session=session,
+                   pusher=pusher)
+    lv.push(force=True)  # declared here, the page is empty: sent to the page
+    assert pusher.page_participants == ["Camille Roux"]
+    pusher.page_participants = ["Jean Martin"]  # changed on the page
+    lv.push(force=True)
+    assert live.context.declared(recording) == ["Jean Martin"]
+
+
+def test_participants_are_left_alone_by_an_older_server(cfg, session, recording):
+    live.context.declare(recording, ["Camille Roux"])
+    pusher = FakePusher(participants=None)
+    lv = live.Live(recording, cfg, engine="voxtral", runner=fake_runner([]), session=session,
+                   pusher=pusher)
+    lv.push(force=True)
+    assert lv.push_error is None and pusher.page_participants is None
+    assert live.context.declared(recording) == ["Camille Roux"]

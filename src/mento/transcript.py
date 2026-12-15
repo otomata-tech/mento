@@ -6,7 +6,14 @@ the mic is active — beyond what the speakers leak into it — are attributed
 to the local speaker, overriding the diarization, which only guesses from the
 mixed voice and often mislabels short replies. Remote speakers keep their
 labels; without diarization (the local engine, the live transcript), they are
-OTHERS, and every line is UNKNOWN when no remote side played.
+REMOTE, and every line is UNKNOWN when no remote side played.
+
+Participants (context.participants): when the meeting has a single remote
+participant, the remote side carries their name — the undiarized lines, or the
+diarized ones when diarization found a single remote voice. With several remote
+voices for one participant, or several participants, the labels stay: the agent
+attributes them from the list kept in meta.json. Transcripts made before kept
+OTHERS for REMOTE: it is read as any other speaker label.
 """
 
 import array
@@ -20,7 +27,7 @@ FRAME = SAMPLE_RATE // 10  # 100 ms
 ACTIVE_DB = 20.0  # a frame is active this far above its channel's noise floor
 BLEED_MARGIN_DB = 10.0  # local speech must beat the speaker leak by this much
 MIN_REMOTE_ACTIVITY = 0.05  # below this, nothing plays remotely: in-room meeting
-OTHERS = "OTHERS"  # remote speakers, not told apart
+REMOTE = "Interlocuteurs"  # remote speakers, not told apart
 UNKNOWN = "UNKNOWN"
 
 
@@ -76,11 +83,32 @@ def is_local(frames, start, end):
     return n_active > 0 and sum(local[i] for i in span) >= n_active / 2
 
 
-def label(frames, start, end, local_speaker, speaker=None):
+def remote_participants(participants, local_speaker):
+    """Participants but the local speaker."""
+    local = (local_speaker or "").casefold()
+    return [p for p in participants if p.casefold() != local]
+
+
+def remote_label(participants, local_speaker):
+    """Label of the remote side, voices not told apart: the name of the only remote
+    participant, else REMOTE."""
+    remote = remote_participants(participants, local_speaker)
+    return remote[0] if len(remote) == 1 else REMOTE
+
+
+def label(frames, start, end, local_speaker, speaker=None, remote=REMOTE):
     """Speaker of a segment: the local one when the mic carries it, else its diarized label."""
     if frames and is_local(frames, start, end):
         return local_speaker
-    return speaker or (OTHERS if frames else UNKNOWN)
+    return speaker or (remote if frames else UNKNOWN)
+
+
+def name_remote(speakers, local_speaker, remote):
+    """A single remote voice, for a single remote participant: their name on every remote line."""
+    voices = {s for s in speakers if s != local_speaker} - {REMOTE}
+    if remote == REMOTE or len(voices) > 1:
+        return speakers
+    return [s if s == local_speaker else remote for s in speakers]
 
 
 def fmt_stamp(seconds):
@@ -89,15 +117,13 @@ def fmt_stamp(seconds):
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m:02d}:{s:02d}"
 
 
-def format_lines(segments, audio, dual_track, local_speaker):
+def format_lines(segments, audio, dual_track, local_speaker, participants=()):
     """[(mm:ss) SPEAKER: text] lines; segments are {start, end, speaker, text}."""
     frames = local_frames(*load_channels(audio)) if dual_track else None
-    lines = []
-    for seg in segments:
-        text = seg.get("text", "").strip()
-        if not text:
-            continue
-        start = seg.get("start", 0)
-        speaker = label(frames, start, seg.get("end", start), local_speaker, seg.get("speaker"))
-        lines.append(f"[{fmt_stamp(start)}] {speaker}: {text}")
-    return lines
+    kept = [(seg.get("start", 0), seg.get("end", seg.get("start", 0)), seg.get("speaker"), text)
+            for seg in segments if (text := seg.get("text", "").strip())]
+    speakers = [label(frames, start, end, local_speaker, speaker) for start, end, speaker, _ in kept]
+    if frames:  # the remote side is known only from the two tracks
+        speakers = name_remote(speakers, local_speaker, remote_label(participants, local_speaker))
+    return [f"[{fmt_stamp(start)}] {speaker}: {text}"
+            for (start, _, _, text), speaker in zip(kept, speakers)]

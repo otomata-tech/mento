@@ -1,6 +1,6 @@
 ---
 name: mento
-description: Enregistrements de réunions d'Alexis (CLI mento) — retrouver, lire, chercher dans les transcripts, suivre une réunion en direct (transcript live), lancer une transcription avec le contexte de la mission (vocabulaire, nombre de participants), renommer. À charger dès qu'il est question d'une réunion enregistrée, d'un transcript ou d'un compte rendu de réunion.
+description: Enregistrements de réunions d'Alexis (CLI mento) — retrouver, lire, chercher dans les transcripts, suivre une réunion en direct (transcript live), lancer une transcription avec le contexte de la mission (vocabulaire, participants), renommer. À charger dès qu'il est question d'une réunion enregistrée, d'un transcript ou d'un compte rendu de réunion.
 ---
 
 # mento
@@ -31,7 +31,9 @@ mento path <rec>                # dossier : audio.mp3, transcript.txt, meta.json
 
 `search` ignore la casse et les accents. Format d'une ligne de transcript :
 `[mm:ss] INTERVENANT: texte` (`[h:mm:ss]` au-delà d'une heure). L'intervenant local
-(Alexis) est fixé par la piste micro ; les autres sont `SPEAKER_00`, `SPEAKER_01`…
+(Alexis) est fixé par la piste micro ; les autres sont `SPEAKER_00`, `SPEAKER_01`…, le nom
+du participant quand il n'y en a qu'un (voir « Participants »), ou `Interlocuteurs` quand
+les voix distantes ne sont pas distinguées (`OTHERS` dans les anciens transcripts).
 
 ## Transcrire
 
@@ -48,10 +50,13 @@ mento transcribe <rec> --prompt "Acme, URSSAF, DSN, Marie Dupont" --speakers 3 -
   (Whisper ne garde que ~220 tokens).
 - `--speakers` est le réglage qui améliore le plus la diarization : compte tous
   les participants, Alexis compris. Seul WhisperX le prend.
+- `--with "Camille Roux"` ajoute des participants à ceux de l'enregistrement (voir
+  « Participants ») ; utile si personne ne les a déclarés pendant la réunion.
 - Le moteur par défaut est `TRANSCRIBE_ENGINE` (`mento engine` l'affiche) ; non réglé :
   whisperx si l'outil WhisperX et une carte NVIDIA sont là, sinon `local`.
-  `local` ne diarise pas : la piste micro donne `LOCAL_SPEAKER`, le reste est `OTHERS`
-  (tout `UNKNOWN` sans son distant) ; à toi d'attribuer les répliques d'après le contenu.
+  `local` ne diarise pas : la piste micro donne `LOCAL_SPEAKER`, le reste est
+  `Interlocuteurs` ou le nom du seul participant distant (tout `UNKNOWN` sans son distant) ;
+  à toi d'attribuer les répliques d'après le contenu.
 - `--engine voxtral` envoie l'audio à Mistral (`MISTRAL_API_KEY`) : à éviter pour
   une réunion confidentielle sans l'accord d'Alexis.
 - Plusieurs minutes de GPU : lance-la en arrière-plan. Les réglages sont gardés
@@ -59,12 +64,17 @@ mento transcribe <rec> --prompt "Acme, URSSAF, DSN, Marie Dupont" --speakers 3 -
 
 ## Après la transcription
 
-1. Lire le transcript (`cat`), attribuer les `SPEAKER_0x` à des personnes
-   d'après le contenu et le contexte, corriger les mots mal entendus.
+1. Lire le transcript (`cat`), attribuer les `SPEAKER_0x` (ou `Interlocuteurs`) à des
+   personnes d'après le contenu et le contexte, corriger les mots mal entendus. La liste
+   des participants de la réunion est dans `mento show <rec> --json`
+   (`transcription.participants`, et `participants` pour ceux déclarés) : pars d'elle pour
+   nommer chaque voix, et dis-le quand une attribution reste incertaine.
 2. Rédiger minutes ou synthèse là où vit le projet (oto, Drive) — jamais dans
    le dossier de l'enregistrement, dont le transcript reste la source brute.
 3. Donner un nom parlant : `mento rename <rec> point_client_onboarding`
-   (`[a-z0-9_]`, 50 caractères, le préfixe de date est conservé).
+   (`[a-z0-9_]`, 50 caractères, le préfixe de date est conservé). Un enregistrement lancé
+   avec des participants porte déjà leurs noms (`20261215_camille_roux`) : renomme-le
+   d'après le sujet si c'est plus parlant.
 4. Si Alexis veut partager ou garder la réunion en ligne : `mento push <rec>`
    (`--with-audio` pour le mp3) l'envoie sur mento.cc. Le push est idempotent :
    le relancer met à jour. La synthèse et le lien de partage passent ensuite par le
@@ -74,8 +84,26 @@ mento transcribe <rec> --prompt "Acme, URSSAF, DSN, Marie Dupont" --speakers 3 -
 ## Enregistrer
 
 ```bash
-mento start [--live | --no-live] | pause | resume | stop [--trim] | status [--json]
+mento start [--live | --no-live] [--with "Camille Roux"] | pause | resume | stop [--trim] | status [--json]
 ```
+
+## Participants
+
+À côté du vocabulaire, la liste des participants de la réunion :
+- déclarés : `mento start --with "Camille Roux"` (à répéter, ou noms séparés par des
+  virgules), `mento live --with …` pendant la réunion (remplace la liste), ou le champ
+  Participants de la page sur mento.cc ; gardés dans `meta.json` ;
+- puis les noms qui suivent `Participants :` (jusqu'à la fin de la ligne) dans le contexte
+  (`MENTO.md`, `mento context "Acme, DSN. Participants : Camille Roux"`, `--prompt`).
+
+Alexis (`LOCAL_SPEAKER`) peut y figurer, il est écarté. Leurs noms servent aussi de vocabulaire.
+- **Un seul participant distant** : le côté distant porte son nom, en direct et dans le
+  transcript final — sauf si la diarisation trouve plusieurs voix distantes (on ne devine
+  pas : `SPEAKER_xx` restent).
+- **Plusieurs** : le direct dit `Interlocuteurs`, le transcript final garde `SPEAKER_xx` ;
+  la liste est écrite dans `meta.json` (`transcription.participants`, envoyée par `mento push`)
+  et c'est à toi d'attribuer chaque `SPEAKER_xx` à un nom.
+- Démarré sans nom mais avec des participants, l'enregistrement est nommé d'après eux.
 
 ## Contexte d'une réunion
 
@@ -99,19 +127,22 @@ pour s'en passer). S'il ne peut pas tourner, l'enregistrement part quand même e
 ```bash
 mento live                                     # affiche live.txt (le lance s'il ne tourne pas)
 mento context "Acme, URSSAF, DSN, Marie Dupont"   # injecte le contexte de la réunion en cours
-mento context                                  # affiche tout le vocabulaire en vigueur
+mento context                                  # affiche le vocabulaire et les participants en vigueur
 ```
 
 **Injecte le contexte dès que tu sais de quelle réunion il s'agit**, s'il manque aux
-`MENTO.md` : noms des participants, sujet, vocabulaire de la mission (30 termes au plus).
+`MENTO.md` : sujet, vocabulaire de la mission (30 termes au plus), et les participants
+— `mento live --with "Camille Roux"`, ou `Participants : …` en fin de
+`mento context` —, ce qui met leur nom sur les répliques quand il n'y en a qu'un.
 `mento context` remplace l'injection précédente (pas d'ajout). Avec
 `LIVE_PUSH=1`, le live part aussi sur la page de l'enregistrement sur mento.cc, où Alexis
-peut lire le direct et changer le contexte.
+peut lire le direct et changer le contexte et les participants.
 
 `live.txt` (dans `mento path`) grossit toutes les ~3 à 6 s avec whisperx (modèle
 `LIVE_MODEL`, large-v3-turbo par défaut ; ~10 à 20 s avec `local` et voxtral) :
-`[mm:ss] Alexis: …` / `[mm:ss] OTHERS: …` (`UNKNOWN` tant qu'aucun son distant n'est
-passé ou en présentiel). Les interlocuteurs distants ne sont pas distingués en direct.
+`[mm:ss] Alexis: …` / `[mm:ss] Camille Roux: …` avec un seul participant distant,
+`[mm:ss] Interlocuteurs: …` sinon (`UNKNOWN` tant qu'aucun son distant n'est passé ou en
+présentiel). Plusieurs interlocuteurs distants ne sont pas distingués en direct.
 Pour recevoir le flux en direct, lance `mento live -f` sous l'outil Monitor (ou
 en arrière-plan) : chaque ligne arrive comme un événement pendant que tu continues, et
 la commande s'arrête seule au stop. Jamais au premier plan : elle bloque jusqu'à la fin

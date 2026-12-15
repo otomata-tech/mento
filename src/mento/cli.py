@@ -17,6 +17,7 @@ from .media import MediaError
 from .push import PushError
 from .session import Session
 from .transcribe import ENGINES, TranscribeError, resolve_engine
+from .transcript import remote_label, remote_participants
 from .trim import TrimError
 
 REC_HELP = "recording: id (folder name), a unique prefix or part of it, or 'last' (default)"
@@ -52,7 +53,13 @@ def cmd_start(cfg, session, args):
                 raise
             print(f"! No live transcript: {e}")
             live = False
-    folder, state = control.start(session, cfg.recordings_dir)
+    names = context.parse_names(args.with_)
+    # Named after its remote participants when they are known at start
+    who = context.participants(cwd=Path.cwd(), prompt=args.prompt or "", names=names)
+    name = library.slug_of(remote_participants(who, cfg.get("LOCAL_SPEAKER")))
+    folder, state = control.start(session, cfg.recordings_dir, name=name or None)
+    if names:
+        context.declare(folder, names)
     print(f"● Recording  {folder.name}")
     if not state.get("system_audio"):
         print("! No system audio device: only the mic is recorded "
@@ -62,6 +69,8 @@ def cmd_start(cfg, session, args):
         context.inject(folder, args.prompt)
     print("● Context  " + (", ".join(str(p) for p in used) if used else "no MENTO.md")
           + (" + --prompt" if args.prompt else ""))
+    if who:
+        print(f"● Participants  {', '.join(who)}")
     if live:
         control.start_live(session, engine, model, args.language)
         print(f"● Live transcript  {folder / 'live.txt'}")
@@ -114,7 +123,9 @@ def cmd_live(cfg, session, args):
     from . import live
     engine, model = live_engine(cfg, args)
     if args.prompt:
-        context.inject(current_folder(session), args.prompt)
+        set_context(cfg, current_folder(session), args.prompt)
+    if args.with_:
+        set_participants(cfg, current_folder(session), context.parse_names(args.with_))
     folder, started = control.start_live(session, engine, model, args.language)
     if started:
         print(f"● Live transcription started ({engine}, {model}, a piece every "
@@ -144,17 +155,43 @@ def current_folder(session):
     return Path(st["folder"])
 
 
+def live_page(cfg, folder):
+    """The recording's page on mento.cc, with LIVE_PUSH=1; else None."""
+    if cfg.get("LIVE_PUSH") != "1":
+        return None
+    from .push import LivePush
+    return LivePush(folder, cfg.get("MENTO_API_TOKEN"), cfg.get("MENTO_API_URL"))
+
+
+def set_context(cfg, folder, text):
+    """Injects a context, on the recording's page too."""
+    context.inject(folder, text)
+    page = live_page(cfg, folder)
+    if page:
+        page.set_context(text)
+
+
+def set_participants(cfg, folder, names):
+    """Declares the participants, on the recording's page too."""
+    context.declare(folder, names)
+    page = live_page(cfg, folder)
+    if page:
+        page.set_participants(names)
+    remote = remote_label(context.participants(folder), cfg.get("LOCAL_SPEAKER"))
+    print(f"● Participants: {', '.join(names)} (remote side: {remote})", file=sys.stderr)
+
+
 def cmd_context(cfg, session, args):
     """Shows the vocabulary of the recording in progress, or injects a context."""
     folder = current_folder(session)
     if not args.text:
         print(context.vocabulary(folder))
+        who = context.participants(folder)
+        if who:
+            print(f"Participants: {', '.join(who)}")
         return
     text = " ".join(args.text).strip()
-    context.inject(folder, text)
-    if cfg.get("LIVE_PUSH") == "1":
-        from .push import LivePush
-        LivePush(folder, cfg.get("MENTO_API_TOKEN"), cfg.get("MENTO_API_URL")).set_context(text)
+    set_context(cfg, folder, text)
     print(f"● Live context: {text}" if text else "● Live context cleared")
 
 
@@ -174,7 +211,8 @@ def cmd_transcribe(cfg, session, args):
     else:
         kwargs["folder"] = library.resolve(cfg.recordings_dir, target)
     path = transcribe(cfg, engine=args.engine, prompt=args.prompt or "", speakers=args.speakers or "",
-                      language=args.language, model=args.model, **kwargs)
+                      language=args.language, model=args.model, names=context.parse_names(args.with_),
+                      **kwargs)
     print(f"✓ Transcript: {path}")
 
 
@@ -308,9 +346,18 @@ def build_parser():
         p.add_argument("--prompt", help="context injected into the meeting (as 'mento context'), "
                                         "after the MENTO.md files")
         p.add_argument("--language", help=f"{prefix}language (default: WHISPER_LANGUAGE)")
+        with_arg(p)
+
+    def with_arg(p, what="the meeting's participants (declared in meta.json, see 'mento context')"):
+        p.add_argument("--with", dest="with_", action="append", metavar="NAME",
+                       help=f"{what}: repeat it, or separate names with commas")
 
     p = add("start", cmd_start, "start recording",
-            "Start recording in the background: mic on the left channel, system audio on the right.")
+            "Start recording in the background: mic on the left channel, system audio on the right.\n"
+            "With participants known at start (--with, a 'Participants :' line of the context), the\n"
+            "folder is named after the remote ones (<date>_<names>, as 'mento rename'), else\n"
+            "recording_<date>_<time>.",
+            epilog='Example:\n  mento start --with "Camille Roux"')
     live_args(p)
     add("pause", cmd_pause, "pause the recording (devices released)")
     add("resume", cmd_resume, "resume a paused recording")
@@ -323,12 +370,13 @@ def build_parser():
     p.add_argument("--json", action="store_true", help='{"state", "id", "path", "elapsed_s", "warning"}')
     p = add("live", cmd_live, "live transcript of the recording in progress",
             "Transcribe the recording in progress as it goes, into live.txt in its folder:\n"
-            "LOCAL_SPEAKER told apart from OTHERS by the mic track. local: LOCAL_MODEL loaded\n"
+            "LOCAL_SPEAKER told apart from the remote side by the mic track; the remote side is\n"
+            "named after the only remote participant, else 'Interlocuteurs'. local: LOCAL_MODEL loaded\n"
             "once in this process, a piece every ~10-20 s; whisperx: LIVE_MODEL on the GPU,\n"
             "~3-6 s; voxtral: the Mistral API, ~10-20 s. Nothing leaves the machine but with voxtral.\n"
             "Starts with every recording (LIVE=1); otherwise starts it, then prints live.txt.\n"
             "Remote speakers are diarized only by 'mento transcribe' after 'stop'.",
-            epilog="Example:\n  mento live -f --prompt \"Acme, DSN\" --language fr")
+            epilog="Example:\n  mento live -f --prompt \"Acme, DSN\" --with \"Camille Roux\" --language fr")
     p.add_argument("-f", "--follow", action="store_true", help="keep printing until the recording stops")
     engine_args(p)
     p = add("context", cmd_context, "show or inject the context of the meeting in progress",
@@ -337,8 +385,10 @@ def build_parser():
             "the directory 'mento start' is run from (both frozen into the recording at start),\n"
             "then the context injected here — or on the recording's page on mento.cc with\n"
             "LIVE_PUSH=1. The live transcript reads it again before each piece, the final\n"
-            "transcription uses it too. Without text, prints the whole vocabulary.",
-            epilog="Example:\n  mento context \"Acme, URSSAF, DSN, Marie Dupont\"")
+            "transcription uses it too. 'Participants : A, B', up to the end of the line, names\n"
+            "the participants (as --with): with a single remote one, the remote side of the\n"
+            "transcript carries their name. Without text, prints the vocabulary and participants.",
+            epilog="Example:\n  mento context \"Acme, URSSAF, DSN. Participants : Marie Dupont\"")
     p.add_argument("text", nargs="*", help="the context to inject (replaces the previous injection)")
     add("tray", cmd_tray, "panel icon: start, pause, stop, recent recordings")
 
@@ -346,8 +396,11 @@ def build_parser():
             "Transcribe with speaker diarization into transcript.txt ([mm:ss] SPEAKER: text).\n"
             "Dual-track recordings pin LOCAL_SPEAKER to the mic. Settings are kept in meta.json.\n"
             "local runs Whisper here, no diarization (the mic track still pins LOCAL_SPEAKER,\n"
-            "the others are OTHERS); WhisperX runs locally with diarization (minutes of GPU:\n"
-            "run it in background); Voxtral uses the Mistral API (the audio leaves the machine).",
+            "the others are 'Interlocuteurs'); WhisperX runs locally with diarization (minutes of GPU:\n"
+            "run it in background); Voxtral uses the Mistral API (the audio leaves the machine).\n"
+            "Participants (declared, --with, 'Participants :' in the context): a single remote one names\n"
+            "the remote side when diarization finds a single remote voice; they are kept in\n"
+            "meta.json for whoever attributes the SPEAKER_xx labels.",
             epilog="Example:\n  mento transcribe last --prompt \"Acme, DSN, Marie Dupont\" --speakers 3")
     p.add_argument("rec", nargs="?", help=f"{REC_HELP}, or a media file path")
     p.add_argument("--engine", choices=ENGINES,
@@ -357,6 +410,7 @@ def build_parser():
     p.add_argument("--speakers", help="participants, local speaker included: N or MIN-MAX (WhisperX)")
     p.add_argument("--language", help="force the language (default: WHISPER_LANGUAGE)")
     p.add_argument("--model", help="model (default: LOCAL_MODEL, WHISPER_MODEL or VOXTRAL_MODEL)")
+    with_arg(p, "participants, on top of those of the recording")
 
     p = add("trim", cmd_trim, "cut the trailing audio after the conversation",
             "Find the end of the conversation (first long silence after 5 min) and cut there;\n"
