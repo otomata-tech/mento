@@ -148,3 +148,16 @@ def test_live_push_sends_the_transcript_without_audio(folder):
         ("PUT", "/api/v1/recordings/by-ref/20261118_point_client_onboarding"),
         ("PUT", "/api/v1/recordings/rec_1/transcript")]
     assert calls[1][2] == (folder / "transcript.txt").read_bytes()
+
+
+def test_push_keeps_the_title_of_a_web_recording(folder):
+    meta = json.loads((folder / "meta.json").read_text())
+    (folder / "meta.json").write_text(json.dumps({**meta, "source": "web", "title": "Point chantier Acme"}))
+    bodies = []
+
+    def handler(request):
+        bodies.append(request.read())
+        return httpx.Response(200, json={"id": "rec_1"})
+
+    push(folder, "t", client=httpx.Client(transport=httpx.MockTransport(handler)))
+    assert json.loads(bodies[0])["title"] == "Point chantier Acme"

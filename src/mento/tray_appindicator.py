@@ -144,8 +144,21 @@ class Tray:
         warning = model.new_warning()
         if warning:
             subprocess.run(["notify-send", "mento", warning])
+        if model.pull_due():
+            self.pull()
         self.update_menu()
         return True
+
+    def pull(self):
+        """The web recordings waiting for this computer, in the background; told only when
+        something was transcribed or failed."""
+        def work():
+            _ok, msg = self.model.pull()
+            if msg:
+                subprocess.run(["notify-send", "mento", msg])
+                GLib.idle_add(self.refresh_recent)
+
+        threading.Thread(target=work, daemon=True).start()
 
     def update_menu(self):
         for name, it in self.actions.items():

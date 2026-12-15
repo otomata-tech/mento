@@ -1,4 +1,5 @@
-"""Panel icon: start, pause, resume, stop and recent recordings.
+"""Panel icon: start, pause, resume, stop and recent recordings; every 5 minutes while idle,
+the meetings recorded in the browser for this computer (`mento pull --auto`).
 
 Linux runs tray_appindicator.py under the system Python (PyGObject and
 AppIndicator are system packages there); Windows and macOS use pystray.
@@ -127,7 +128,19 @@ def run_pystray():
         warning = model.new_warning()
         if warning:
             icon.notify(warning, "mento")
+        if model.pull_due():
+            pull(icon)
         icon.update_menu()
+
+    def pull(icon):
+        """The web recordings waiting for this computer, in the background; told only when
+        something was transcribed or failed."""
+        def work():
+            _ok, msg = model.pull()
+            if msg:
+                icon.notify(msg, "mento")
+                icon.update_menu()
+        threading.Thread(target=work, daemon=True).start()
 
     menu = pystray.Menu(
         pystray.MenuItem(lambda _: model.summary(), None, enabled=False),

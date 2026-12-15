@@ -4,7 +4,8 @@ CLI Python (Linux, macOS, Windows) pour enregistrer des réunions et les transcr
 S'arrête au transcript : minutes et synthèse sont faites par la session Claude qui a le
 contexte. Le dépôt est aussi un plugin Claude Code (et sa propre marketplace) qui livre
 la skill `skills/mento/`. Le CLI s'appelle comme le service en ligne mento.cc (stockage et
-partage, serveur dans `otomata-tech/mento.cc`), où `mento push` envoie les enregistrements.
+partage, serveur dans `otomata-tech/mento.cc`), où `mento push` envoie les enregistrements
+et d'où `mento pull` reprend, pour les transcrire ici, ceux faits dans le navigateur.
 Config : `~/.config/mento/config`.
 
 ## Installation et dev
@@ -68,11 +69,29 @@ commande : il amène PyTorch et impose sa version de Python.
   = code 1, transcript local gardé, `mento push` relance. `mento refine` (alias de
   `transcribe`, `source: "audio"`) remplace par la transcription complète diarisée et
   l'envoie avec `LIVE_PUSH=1`.
-- `library.py` : list/show/cat/search/rename, `meta.json`. `push.py` : API mento.
+- `library.py` : list/show/cat/search/rename, `meta.json`. `push.py` : API mento (le titre
+  d'un dossier venu du web est celui de `meta.json`).
+- `pull.py` (`mento pull`, 3.9.0) : réunions enregistrées depuis le navigateur avec « Sur mon
+  poste » (mento.cc, `capture.transcribe_with=poste`). `GET /captures?transcribe_with=poste&
+  status=queued`, puis pour chacune dont l'audio est prêt : réservation `POST
+  /recordings/{id}/capture/claims` (409 = prise ailleurs, sautée), renouvelée par `Renewal`
+  (thread, `PUT …/claims/{claim}` toutes les 5 min ; échue côté serveur au bout de 15 min),
+  MP3 assemblé par le serveur téléchargé par URL signée (SHA-256 vérifié) dans le dossier
+  `<external_ref>` (`meta.json` : `source: "web"`, `mento_id`, `title`, `started_at`,
+  `duration_s`, participants déclarés ; contexte de la page → `context.txt`, `MENTO.md` figés),
+  `transcribe.transcribe` (moteur configuré), dépôt `PUT …/claims/{claim}/transcript`. Échec de
+  transcription → `POST …/failure` (visible sur la page) ; téléchargement raté ou Ctrl-C →
+  `DELETE` (remise en file) ; dépôt raté → transcript gardé, renvoyé au prochain `pull` sans
+  refaire la transcription. Refusé pendant un enregistrement. La PR du CLI suppose l'API de la
+  PR « transcription sur le poste » de mento.cc.
 - `tray.py` : Linux → `tray_appindicator.py` sous le Python système (PyGObject) ;
   Windows/macOS → pystray. Les deux passent par `tray_core.py` et le CLI. « Refine
   transcript » (`mento refine last`, à l'arrêt) tourne à part des autres actions, avec une
-  notification à la fin.
+  notification à la fin. Relevé des réunions web : `mento pull --auto` toutes les 5 min
+  (`PULL_EVERY`, première fois 1 min après le lancement), seulement à l'arrêt et hors
+  affinage, dans un thread ; `--auto` ne dit rien sans `MENTO_API_TOKEN`, pendant un
+  enregistrement ou sans rien à faire, d'où une notification seulement quand une réunion a
+  été transcrite ou a échoué. Pas d'entrée de menu : `mento pull` à la main au besoin.
 - `install.py` : intégration bureau par OS, plugin Claude par compte (`CLAUDE_CONFIG_DIR`).
 - `packaging/` : builds Windows et macOS par PyInstaller (`mento.spec`, un dossier, deux
   programmes : `mento` console et `mento-tray` sans console ; `Mento.app` sur Mac) et Inno
@@ -113,6 +132,7 @@ commande : il amène PyTorch et impose sa version de Python.
 - Plugin : Claude Code le met en cache **par version** ; toute modification de la skill
   exige d'incrémenter `version` dans `.claude-plugin/plugin.json` (et `pyproject.toml`).
   Valider avec `claude plugin validate .`.
-- `push` suit le contrat de l'API mento (`/api/v1`, Bearer `MENTO_API_TOKEN`, erreurs RFC
-  9457) : PUT by-ref idempotent, transcript en text/plain, audio par URL S3 signée
-  (Cloudflare plafonne les corps à 100 Mo). Les synthèses passent par le MCP ou oto.
+- `push` et `pull` suivent le contrat de l'API mento (`/api/v1`, Bearer `MENTO_API_TOKEN`,
+  erreurs RFC 9457, `PushError.status`) : PUT by-ref idempotent, transcript en text/plain,
+  audio par URL S3 signée dans les deux sens (Cloudflare plafonne les corps à 100 Mo). Les
+  synthèses passent par le MCP ou oto.

@@ -116,6 +116,18 @@ icon, on the last recording) transcribes the whole audio again, with diarization
 (WhisperX, Voxtral), and replaces the live transcript (`transcription.source`: `audio`);
 sent to mento.cc too with `LIVE_PUSH=1`. Worth it when who said what matters.
 
+**Meetings recorded in the browser**: a meeting recorded on
+[app.mento.cc/enregistrer](https://app.mento.cc/enregistrer) (a phone on the table) with
+*Sur mon poste* waits on mento.cc for this computer. `mento pull` takes them one at a time:
+claimed for this computer (renewed while it works, given back if interrupted; a computer
+switched off lets the claim expire, the recording waits again), the mp3 assembled by the
+server downloaded into a library folder named after it (`meta.json`: `source: "web"`,
+`mento_id`, title, the participants typed on the page; the context typed there becomes the
+injected context), transcribed by the configured engine, and the transcript sent back to its
+page. A failure shows on the page, which can hand the recording to Mistral. The panel icon
+runs it every 5 minutes while idle (`mento pull --auto`: nothing without `MENTO_API_TOKEN`,
+nothing during a recording, a notification only when something was transcribed or failed).
+
 ## Context
 
 The words a meeting's transcription should know (names, products, acronyms), in three layers,
@@ -164,7 +176,7 @@ Every read command takes `--json`; every command takes `--help`.
 | `live [-f]` | Live transcript of the recording in progress (`--engine`, `--model`, `--prompt`, `--with`, `--language`) |
 | `context [TEXT]` | Inject the context of the meeting in progress; without text, show its vocabulary and participants |
 | `status [--json]` | State and duration |
-| `tray` | Panel icon: start, pause, stop, refine, recent recordings |
+| `tray` | Panel icon: start, pause, stop, refine, recent recordings; fetches the web recordings every 5 min |
 | `refine [rec\|file]` (`transcribe`) | `--engine`, `--prompt`, `--with NAME`, `--speakers N\|MIN-MAX`, `--language`, `--model` |
 | `list [--since D] [--limit N]` | All recordings, newest first |
 | `show [rec]` | Duration, transcription settings, talk time per speaker |
@@ -173,6 +185,7 @@ Every read command takes `--json`; every command takes `--help`.
 | `path` / `open` / `rename rec NAME` | Folder path, file manager, rename to `<date>_NAME` |
 | `trim [rec]` | Detect the end of the conversation and cut |
 | `push [rec] [--with-audio]` | Store on [mento.cc](https://mento.cc) for sharing and agent access |
+| `pull [--auto]` | Transcribe here the meetings recorded in the browser for this computer, and send them back |
 | `engine [auto\|local\|whisperx\|voxtral]` | Show or set the transcription engine |
 | `setup` / `install [--uninstall]` | Settings; desktop integration and Claude plugin |
 

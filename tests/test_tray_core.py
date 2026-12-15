@@ -82,3 +82,31 @@ def test_refine_is_offered_when_idle():
     for state, shown in (("idle", True), ("recording", False), ("paused", False)):
         model.state = {"state": state}
         assert model.visible("refine") is shown
+
+
+def test_web_recordings_are_fetched_when_idle_every_few_minutes(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(tray_core.time, "monotonic", lambda: now[0])
+    model = CliModel(0, "✓ Transcribed here and sent to mento.cc: Point Acme\n")
+    model.state = {"state": "idle"}
+    assert not model.pull_due()  # not right at start
+    now[0] += tray_core.PULL_FIRST
+    assert model.pull_due() and not model.pull_due()  # once: the fetch now runs
+    assert model.pull() == (True, "✓ Transcribed here and sent to mento.cc: Point Acme")
+    assert model.calls == [("pull", "--auto")] and not model.pulling
+    assert not model.pull_due()
+    now[0] += tray_core.PULL_EVERY
+    model.state = {"state": "recording"}
+    assert not model.pull_due()  # never during a recording
+    model.state = {"state": "idle"}
+    model.refining = True
+    assert not model.pull_due()
+    model.refining = False
+    assert model.pull_due()
+
+
+def test_fetch_with_nothing_to_do_says_nothing():
+    model = CliModel(0, "")
+    assert model.pull() == (True, None)
+    model = CliModel(1, "", "✗ Not transcribed: Point Acme: transcription failed\n")
+    assert model.pull() == (False, "✗ Not transcribed: Point Acme: transcription failed")

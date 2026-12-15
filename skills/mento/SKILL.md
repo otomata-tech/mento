@@ -1,6 +1,6 @@
 ---
 name: mento
-description: Enregistrements de réunions d'Alexis (CLI mento) — lancer une réunion avec le contexte de la mission (vocabulaire, participants), la suivre en direct, retrouver, lire, chercher dans les transcripts, affiner une transcription (séparation des voix), renommer. À charger dès qu'il est question d'une réunion enregistrée, d'un transcript ou d'un compte rendu de réunion.
+description: Enregistrements de réunions d'Alexis (CLI mento) — lancer une réunion avec le contexte de la mission (vocabulaire, participants), la suivre en direct, retrouver, lire, chercher dans les transcripts, affiner une transcription (séparation des voix), renommer, transcrire sur le poste les réunions enregistrées depuis le navigateur (mento pull). À charger dès qu'il est question d'une réunion enregistrée, d'un transcript ou d'un compte rendu de réunion.
 ---
 
 # mento
@@ -99,6 +99,23 @@ mento refine <rec> --prompt "Acme, URSSAF, DSN, Marie Dupont" --speakers 3 --lan
    le relancer met à jour. La synthèse et le lien de partage passent ensuite par le
    serveur MCP `mento` que déclare ce plugin (connexion par le compte d'Alexis au
    premier usage, `/mcp`) : il sert aussi à retrouver une réunion déjà en ligne.
+
+## Réunions enregistrées depuis le navigateur
+
+Une réunion enregistrée sur `app.mento.cc/enregistrer` (téléphone posé sur la table) avec
+« Sur mon poste » attend sur mento.cc que le CLI d'Alexis la transcrive (« En attente de
+ton poste » sur sa page). `mento pull` les prend une à une : réservée pour ce poste, audio
+téléchargé dans un dossier de la bibliothèque au nom de l'enregistrement
+(`20261215_143205_web-a1b2c3`, `meta.json` : `source` = `web`, `mento_id`, titre,
+participants saisis sur la page ; le contexte saisi devient le contexte injecté), transcrite
+par le moteur configuré, transcript renvoyé sur la page. Un échec s'affiche sur la page, où
+Alexis peut la confier à Mistral. L'icône le fait seule toutes les 5 minutes hors
+enregistrement (`mento pull --auto`, rien sans `MENTO_API_TOKEN`) ; ensuite, la réunion se lit
+comme les autres (`cat`, `show`, `refine`).
+
+```bash
+mento pull     # pas pendant un enregistrement ; code 1 si une transcription a échoué
+```
 
 ## Enregistrer
 

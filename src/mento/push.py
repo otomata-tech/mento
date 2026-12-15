@@ -22,7 +22,9 @@ DEFAULT_URL = "https://mento.cc/api/v1"
 
 
 class PushError(Exception):
-    pass
+    def __init__(self, message, status=None):
+        super().__init__(message)
+        self.status = status  # HTTP status of mento.cc's answer, None when it did not answer
 
 
 def title_from(folder_name):
@@ -48,7 +50,7 @@ def check(resp, what):
         detail = problem.get("detail") or problem.get("title") or detail
     if resp.status_code == 401:
         detail = "invalid token — create one on https://app.mento.cc/jetons and run 'mento setup'"
-    raise PushError(f"{what} failed (HTTP {resp.status_code}): {detail}")
+    raise PushError(f"{what} failed (HTTP {resp.status_code}): {detail}", resp.status_code)
 
 
 def push(folder, token, base_url=DEFAULT_URL, with_audio=False, client=None, out=print):
@@ -64,7 +66,8 @@ def push(folder, token, base_url=DEFAULT_URL, with_audio=False, client=None, out
         raise PushError(f"no audio: {audio}")
 
     meta = read_meta(folder)
-    body = {"title": title_from(folder.name),
+    # A meeting recorded in the browser (mento pull) keeps the title typed on its page
+    body = {"title": meta.get("title") or title_from(folder.name),
             "started_at": meta.get("started_at") or started_at(folder).astimezone().isoformat(timespec="seconds"),
             "duration_s": duration(folder)}
     if meta.get("transcription"):
