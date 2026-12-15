@@ -56,10 +56,23 @@ commande : il amène PyTorch et impose sa version de Python.
   `local_whisper.py` depuis son dossier) ; voxtral : l'API. Sortie : `LOCAL_SPEAKER` / côté distant via `transcript.classify` sur tout
   l'historique des niveaux, le côté distant au nom du seul participant distant, sinon
   `Interlocuteurs` ; progression et heartbeat dans `live.json`. Ouvre et ferme
-  les pistes à chaque lecture (le recorder les supprime au stop), s'arrête au stop.
+  les pistes à chaque lecture (le recorder les supprime au stop).
+  **Le direct est le transcript de référence** (décision du 15/12/2026) : au stop, le
+  processus passe en `finishing`, attend `audio.mp3` (pistes supprimées), transcrit le
+  reste depuis le mp3 (`decode_tail`, 3 essais par morceau), écrit `live.txt` en
+  `transcript.txt` (côté distant renommé d'après les participants connus à la fin ; un
+  transcript déjà là est gardé), `meta.json` `transcription.source: "live"`, puis avec
+  `LIVE_PUSH=1` l'envoie (`LivePush.push_transcript` = `push.push` sans audio) ; `done`
+  porte `transcript` (`written`/`kept`) et `sent` ou `send_error`. `mento stop` attend
+  (`live.wait_finished`, `FINISH_TIMEOUT` 10 min, heartbeat) et le rapporte ; échec d'envoi
+  = code 1, transcript local gardé, `mento push` relance. `mento refine` (alias de
+  `transcribe`, `source: "audio"`) remplace par la transcription complète diarisée et
+  l'envoie avec `LIVE_PUSH=1`.
 - `library.py` : list/show/cat/search/rename, `meta.json`. `push.py` : API mento.
 - `tray.py` : Linux → `tray_appindicator.py` sous le Python système (PyGObject) ;
-  Windows/macOS → pystray. Les deux passent par `tray_core.py` et le CLI.
+  Windows/macOS → pystray. Les deux passent par `tray_core.py` et le CLI. « Refine
+  transcript » (`mento refine last`, à l'arrêt) tourne à part des autres actions, avec une
+  notification à la fin.
 - `install.py` : intégration bureau par OS, plugin Claude par compte (`CLAUDE_CONFIG_DIR`).
 - `packaging/` : builds Windows et macOS par PyInstaller (`mento.spec`, un dossier, deux
   programmes : `mento` console et `mento-tray` sans console ; `Mento.app` sur Mac) et Inno

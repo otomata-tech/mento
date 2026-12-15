@@ -48,3 +48,37 @@ def test_engine_is_read_again_only_after_a_while(monkeypatch):
     monkeypatch.setattr(tray_core, "ENGINE_TTL", -1)
     model.refresh_engine()
     assert len(model.calls) == 2
+
+
+class CliModel(tray_core.Model):
+    """A Model whose CLI answers every call with the same result."""
+
+    def __init__(self, returncode, out="", err=""):
+        super().__init__(["mento"])
+        self.result = (returncode, out, err)
+        self.calls = []
+
+    def call(self, *args):
+        self.calls.append(args)
+        assert not args[0] == "refine" or self.refining
+        return subprocess.CompletedProcess(args, *self.result)
+
+
+def test_refine_runs_on_the_last_recording_and_says_how_it_went():
+    model = CliModel(0, "✓ Transcript: /r/transcript.txt\n✓ Sent to mento.cc: recording rec_1\n",
+                     "warning: model downloaded\n")
+    assert model.refine() == (True, "✓ Sent to mento.cc: recording rec_1")  # stdout, not the warnings
+    assert model.calls == [("refine", "last")] and not model.refining
+    assert model.refine_label() == tray_core.REFINE
+    model.refining = True
+    assert model.refine_label() == tray_core.REFINING and not model.refine()[0]
+
+    model = CliModel(1, "", "✗ no audio file\n")
+    assert model.refine() == (False, "✗ no audio file")
+
+
+def test_refine_is_offered_when_idle():
+    model = CliModel(0)
+    for state, shown in (("idle", True), ("recording", False), ("paused", False)):
+        model.state = {"state": state}
+        assert model.visible("refine") is shown

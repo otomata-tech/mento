@@ -21,7 +21,7 @@ from gi.repository import GLib, Gtk  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from tray_core import TRANSCRIPTION, Model  # noqa: E402
+from tray_core import REFINE, TRANSCRIPTION, Model  # noqa: E402
 
 ICONS = HERE / "icons"
 
@@ -41,6 +41,8 @@ class Tray:
         self.status_item = Gtk.MenuItem(label="…", sensitive=False)
         self.actions = {name: self.item(label, name) for name, label in (
             ("start", "Start recording"), ("pause", "Pause"), ("resume", "Resume"), ("stop", "Stop"))}
+        self.refine_item = Gtk.MenuItem(label=REFINE)
+        self.refine_item.connect("activate", lambda _: self.refine())
         self.engine_item = Gtk.MenuItem(label="Transcription")
         self.engine_choices = self.transcription_menu()
         self.recent_item = Gtk.MenuItem(label="Recent recordings")
@@ -48,7 +50,7 @@ class Tray:
         quit_item = Gtk.MenuItem(label="Quit icon")
         quit_item.connect("activate", lambda _: Gtk.main_quit())
         for it in (self.status_item, Gtk.SeparatorMenuItem(), *self.actions.values(),
-                   Gtk.SeparatorMenuItem(), self.engine_item, self.recent_item, open_last,
+                   self.refine_item, Gtk.SeparatorMenuItem(), self.engine_item, self.recent_item, open_last,
                    Gtk.SeparatorMenuItem(), quit_item):
             menu.append(it)
         menu.show_all()
@@ -111,6 +113,21 @@ class Tray:
 
         threading.Thread(target=work, daemon=True).start()
 
+    def refine(self):
+        """Minutes long: apart from the other actions, told when done either way."""
+        def work():
+            _ok, msg = self.model.refine()
+            subprocess.run(["notify-send", "mento", msg])
+            GLib.idle_add(self.refined)
+
+        threading.Thread(target=work, daemon=True).start()
+        self.update_menu()
+
+    def refined(self):
+        self.update_menu()
+        self.refresh_recent()
+        return False
+
     def done(self):
         self.busy = False
         self.tick()
@@ -134,6 +151,9 @@ class Tray:
         for name, it in self.actions.items():
             it.set_visible(self.model.visible(name))
             it.set_sensitive(not self.busy)
+        self.refine_item.set_visible(self.model.visible("refine"))
+        self.refine_item.set_label(self.model.refine_label())
+        self.refine_item.set_sensitive(not self.model.refining)
 
     def refresh_recent(self):
         sub = Gtk.Menu()

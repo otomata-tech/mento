@@ -5,9 +5,10 @@ import time
 import numpy as np
 import pytest
 
-from mento import control, live
+from mento import control, library, live
 from mento.media import ffmpeg
-from mento.recorder import SAMPLE_RATE
+from mento.push import PushError
+from mento.recorder import SAMPLE_RATE, finalize
 
 
 def tone(seconds, freq, amplitude=0.3):
@@ -92,11 +93,128 @@ def test_failed_piece_is_retried_and_reported(cfg, session, recording, monkeypat
     deadline = time.time() + 10
     while len(attempts) < 2 and time.time() < deadline:
         time.sleep(0.05)
-    session.write(status="stopping", folder=str(recording))
-    t.join(timeout=10)
+    stop(session, recording)
+    t.join(timeout=20)
     state = live.read_state(recording)
-    assert state["status"] == "done" and "error" not in state and state["offset"] > 0
+    assert state["status"] == "done" and "error" not in state
+    assert state["transcribed_s"] == 45 and state["transcript"] == "written"
     assert len(attempts) >= 2
+
+
+def stop(session, folder):
+    """What the recorder does at stop, once the live process left the tracks alone."""
+    session.write(status="stopping", folder=str(folder))
+    deadline = time.time() + 10
+    while (live.read_state(folder) or {}).get("status") != "finishing" and time.time() < deadline:
+        time.sleep(0.05)
+    finalize(folder)
+    session.clear()
+
+
+def test_stop_transcribes_the_rest_and_writes_the_transcript(cfg, session, recording):
+    calls = []
+    lv = live.Live(recording, cfg, engine="voxtral", language="fr", runner=fake_runner(calls),
+                   session=session)
+    lv.transcribe_piece(*lv.next_piece())  # 0-15 s during the meeting
+    finalize(recording)  # stop: audio.mp3, tracks deleted
+    session.clear()
+    live.context.declare(recording, ["Camille Roux"])  # known by the end only
+    lv.run()
+
+    state = live.read_state(recording)
+    assert state["status"] == "done" and state["transcript"] == "written"
+    assert state["offset"] == 45 * SAMPLE_RATE and len(calls) == 3  # the 30 s left: two pieces
+    lines = live.live_file(recording).read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "[00:01] Interlocuteurs: piece 1" and lines[1] == "[00:15] Alexis: piece 2"
+    transcript = (recording / "transcript.txt").read_text(encoding="utf-8").splitlines()
+    assert transcript[:2] == ["[00:01] Camille Roux: piece 1", "[00:15] Alexis: piece 2"]
+    assert transcript[2].endswith("Camille Roux: piece 3")
+    meta = library.read_meta(recording)["transcription"]
+    assert meta["source"] == "live" and meta["engine"] == "voxtral" and meta["language"] == "fr"
+    assert meta["model"] == "voxtral-mini-latest" and meta["dual_track"] is True
+    assert meta["participants"] == ["Camille Roux"] and "Camille Roux" in meta["prompt"]
+    # read as any transcript
+    assert [x["speaker"] for x in library.read_lines(recording)] == ["Camille Roux", "Alexis",
+                                                                      "Camille Roux"]
+
+
+def test_stop_keeps_a_transcript_made_meanwhile(cfg, session, recording):
+    lv = live.Live(recording, cfg, engine="voxtral", runner=fake_runner([]), session=session)
+    finalize(recording)
+    session.clear()
+    (recording / "transcript.txt").write_text("[00:01] SPEAKER_00: refined\n", encoding="utf-8")
+    lv.run()
+    assert live.read_state(recording)["transcript"] == "kept"
+    assert (recording / "transcript.txt").read_text(encoding="utf-8") == "[00:01] SPEAKER_00: refined\n"
+
+
+def test_silent_meeting_fails_the_live_transcript(cfg, session, recording):
+    for name in ("mic.pcm", "system.pcm"):
+        (recording / name).write_bytes(silence(25).tobytes())
+    lv = live.Live(recording, cfg, engine="voxtral", runner=fake_runner([]), session=session)
+    finalize(recording)
+    session.clear()
+    with pytest.raises(live.LiveError, match="empty"):
+        lv.run()
+    assert not (recording / "transcript.txt").exists()
+
+
+def test_a_piece_failing_after_the_stop_fails_the_live_transcript(cfg, session, recording, monkeypatch):
+    monkeypatch.setattr(live, "RETRY_S", 0)
+
+    def broken(wav, cfg_, **kw):
+        raise RuntimeError("HTTP 503")
+
+    lv = live.Live(recording, cfg, engine="voxtral", runner=broken, session=session)
+    finalize(recording)
+    session.clear()
+    with pytest.raises(RuntimeError, match="503"):
+        lv.run()
+    assert live.read_state(recording)["status"] == "finishing"  # main() writes failed
+
+
+def test_transcript_is_sent_to_mento_cc(cfg, session, recording):
+    pusher = FakePusher()
+    lv = live.Live(recording, cfg, engine="voxtral", runner=fake_runner([]), session=session,
+                   pusher=pusher)
+    finalize(recording)
+    session.clear()
+    lv.run()
+    state = live.read_state(recording)
+    assert state["sent"] == "rec_1" and pusher.transcripts == 1
+    assert pusher.sent[-1][2] == "done"  # the live lines first
+
+    pusher.fail_transcript = True
+    (recording / "transcript.txt").unlink()
+    live.Live(recording, cfg, engine="voxtral", runner=fake_runner([]), session=session,
+              pusher=pusher).run()
+    state = live.read_state(recording)
+    assert state["transcript"] == "written" and "sent" not in state
+    assert "HTTP 502" in state["send_error"]
+
+
+def finished(folder, **state):
+    live.write_state(folder, **state)
+
+
+def test_wait_finished_reports_how_the_live_transcript_ended(tmp_path, monkeypatch):
+    monkeypatch.setattr(live, "POLL_S", 0.01)
+    finished(tmp_path, status="done", transcript="written", sent="rec_1")
+    assert live.wait_finished(tmp_path, out=lambda _: None)["sent"] == "rec_1"
+    finished(tmp_path, status="done", pushed=3)  # a live started by an older mento
+    with pytest.raises(live.LiveError, match="without writing transcript.txt"):
+        live.wait_finished(tmp_path)
+    finished(tmp_path, status="failed", error="LiveError: empty")
+    with pytest.raises(live.LiveError, match="failed: LiveError: empty"):
+        live.wait_finished(tmp_path)
+    finished(tmp_path, status="finishing", transcribed_s=75)
+    told = []
+    with pytest.raises(live.LiveError, match=r"not done after 0 min \(01:15 transcribed\)"):
+        live.wait_finished(tmp_path, timeout=0.05, out=told.append)
+    assert told == ["Finishing the live transcript (01:15 done)…"]
+    monkeypatch.setattr(live, "HEARTBEAT_TIMEOUT", 0)
+    with pytest.raises(live.LiveError, match="process is gone"):
+        live.wait_finished(tmp_path)
 
 
 def test_new_process_resumes_after_offset(cfg, session, recording):
@@ -274,6 +392,14 @@ class FakePusher:
 
     def set_participants(self, names):
         self.page_participants = self.participants = list(names)
+
+    transcripts, fail_transcript = 0, False
+
+    def push_transcript(self):
+        if self.fail_transcript:
+            raise PushError("transcript failed (HTTP 502)")
+        self.transcripts += 1
+        return "rec_1"
 
 
 def test_lines_are_pushed_once_and_bring_back_the_page_context(cfg, session, recording):

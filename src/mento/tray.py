@@ -88,6 +88,14 @@ def run_pystray():
             threading.Thread(target=work, daemon=True).start()
         return run
 
+    def refine(icon, _item):
+        def work():
+            _ok, msg = model.refine()  # minutes long: told when done, either way
+            icon.notify(msg, "mento")
+            icon.update_menu()
+        threading.Thread(target=work, daemon=True).start()
+        icon.update_menu()
+
     def choose(choice):
         def run(icon, _item):
             def work():
@@ -127,6 +135,8 @@ def run_pystray():
         *(pystray.MenuItem(label, action(name), visible=lambda _, n=name: model.visible(n))
           for name, label in (("start", "Start recording"), ("pause", "Pause"),
                               ("resume", "Resume"), ("stop", "Stop"))),
+        pystray.MenuItem(lambda _: model.refine_label(), refine, visible=lambda _: model.visible("refine"),
+                         enabled=lambda _: not model.refining),
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("Transcription", pystray.Menu(transcription_items)),
         pystray.MenuItem("Recent recordings", pystray.Menu(recent_items)),

@@ -261,7 +261,7 @@ def transcribe(cfg, *, folder=None, file=None, engine=None, prompt="", speakers=
     if folder:
         set_meta(folder, {"transcription": {
             "transcribed_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
-            "engine": engine, "model": model, "language": language or "",
+            "source": "audio", "engine": engine, "model": model, "language": language or "",
             "speakers": speakers, "prompt": vocab, "dual_track": dual_track,
             "participants": participants,
         }})

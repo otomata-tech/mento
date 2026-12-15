@@ -272,7 +272,7 @@ def do_show(root, args):
     tr = info["transcription"]
     if tr:
         print("  transcription")
-        for key in ("transcribed_at", "engine", "model", "language", "speakers", "participants",
+        for key in ("transcribed_at", "source", "engine", "model", "language", "speakers", "participants",
                     "prompt", "dual_track"):
             value = tr.get(key)
             if value not in (None, "", []):
