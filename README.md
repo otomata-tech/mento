@@ -169,7 +169,7 @@ icon, on the last recording) transcribes the whole audio again, with diarization
 sent to mento.cc too with `LIVE_PUSH=1`. Worth it when who said what matters.
 
 **Meetings recorded in the browser**: a meeting recorded on
-[app.mento.cc/enregistrer](https://app.mento.cc/enregistrer) (a phone on the table) with
+[me.mento.cc/enregistrer](https://me.mento.cc/enregistrer) (a phone on the table) with
 *Sur mon poste* waits on mento.cc for this computer. `mento pull` takes them one at a time:
 claimed for this computer (renewed while it works, given back if interrupted; a computer
 switched off lets the claim expire, the recording waits again), the mp3 assembled by the
