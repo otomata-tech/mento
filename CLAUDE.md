@@ -11,10 +11,10 @@ Config : `~/.config/mento/config`.
 ## Installation et dev
 
 ```bash
-uv tool install -e .     # poste d'Alexis : la commande suit le checkout
+uv tool install -e .     # installation de dev : la commande suit le checkout
 mento install   # icône au démarrage, entrée de menu, plugin dans chaque ~/.claude*/
 mento setup     # LOCAL_SPEAKER, jetons (HF, Mistral, mento), moteur…
-uv run pytest -q         # via tests-poste sur le poste partagé ; la CI couvre les 3 OS
+uv run pytest -q         # la CI couvre les 3 OS
 ```
 
 WhisperX est un outil à part (`uv tool install whisperx --python 3.12`), appelé en
@@ -95,10 +95,11 @@ commande : il amène PyTorch et impose sa version de Python.
 - `install.py` : intégration bureau par OS, plugin Claude par compte (`CLAUDE_CONFIG_DIR`).
 - `packaging/` : builds Windows et macOS par PyInstaller (`mento.spec`, un dossier, deux
   programmes : `mento` console et `mento-tray` sans console ; `Mento.app` sur Mac) et Inno
-  Setup (`windows/mento.iss`) ; workflow `build.yml` (artefacts de l'exécution, pas de
-  release). Gelé, `sys.executable` est `mento` : `entry_cli.py` reçoit les
+  Setup (`windows/mento.iss`) ; workflow `build.yml` (artefacts de l'exécution ; sur une
+  étiquette `vX.Y.Z`, release GitHub avec les deux installateurs, `SHA256SUMS` et des notes
+  générées ; sinon essai à blanc de la release). Gelé, `sys.executable` est `mento` : `entry_cli.py` reçoit les
   `-m mento.recorder` / `-m mento.live` de `control.spawn_detached`.
-- `icons/` : copies du logo choisi le 15/12/2026 (studio, `brand/logos/mento/`) : états de
+- `icons/` : copies du logo choisi le 15/12/2026 : états de
   la barre en SVG (AppIndicator, par nom), PNG et `@2x.png` (pystray) ; `mento.svg` (entrée
   de menu Linux), `mento.ico` (raccourcis Windows, exe, installateur) ;
   `packaging/macos/mento.icns` (Mento.app).
@@ -135,4 +136,7 @@ commande : il amène PyTorch et impose sa version de Python.
 - `push` et `pull` suivent le contrat de l'API mento (`/api/v1`, Bearer `MENTO_API_TOKEN`,
   erreurs RFC 9457, `PushError.status`) : PUT by-ref idempotent, transcript en text/plain,
   audio par URL S3 signée dans les deux sens (Cloudflare plafonne les corps à 100 Mo). Les
-  synthèses passent par le MCP ou oto.
+  synthèses sont écrites par l'agent (MCP mento ou ses propres outils).
+- Release : l'étiquette `vX.Y.Z` doit être la version de `pyproject.toml` (sinon le build
+  échoue) ; elle se pose sur master après fusion : `git tag vX.Y.Z <sha> && git push origin
+  vX.Y.Z`. Installateurs non signés (pas de Developer ID Apple ni de certificat Windows).

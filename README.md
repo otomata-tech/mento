@@ -1,7 +1,76 @@
 # mento
 
-Record meetings and transcribe them live, on Linux, macOS and Windows — from the
-terminal, a panel icon, or a Claude Code session that knows the meeting's context.
+mento records your meetings (your microphone and the computer's sound, on two tracks, with
+no bot joining the call) and transcribes them, live and again afterwards if needed. It stops
+at the transcript: the minutes are written by the AI agent that knows the project, such as
+Claude Code with the plugin shipped in this repo. Linux, macOS and Windows.
+
+It is meant for people who spend much of their week in meetings and already work on their
+projects with an AI agent: consultants, founders, project leads.
+
+<!-- screenshot -->
+
+## Why
+
+- **Capture everything, every time.** The mic and the system audio are recorded on the
+  computer, so the meeting app does not matter and nobody has to admit a bot. In a room, a
+  phone on the table records through [mento.cc](https://mento.cc).
+- **The audio is the source.** The live transcript is there to follow the meeting and work
+  from it; when who said what matters, the whole audio is transcribed again afterwards with
+  a heavier model (`mento refine`).
+- **Know who speaks.** The mic track is you; diarization tells the other voices apart; the
+  names of the participants go on the remote side.
+- **Start with the context.** The project's vocabulary and the participants are given at
+  start (`MENTO.md`, `--prompt`, `--with`), so the transcription knows its names and
+  acronyms.
+- **No AI summary without context.** A summary written without the project's history misses
+  what matters. mento stops at the transcript; the project's agent writes the minutes where
+  the project lives. The chain: audio → transcript → minutes → synthesis.
+
+## Install
+
+### Windows and macOS: installers
+
+Download the installer from the [Releases](https://github.com/otomata-tech/mento/releases)
+page. It bundles Python, ffmpeg and the local transcription engine; the Whisper model is
+downloaded on first use.
+
+- **Windows** (x64): `Mento-<version>-windows-x64-setup.exe`. It is not signed: SmartScreen
+  warns about an unknown publisher, click *More info*, then *Run anyway*. The installer needs
+  no admin rights. It puts `mento` and `mento-tray` in `%LOCALAPPDATA%\Programs\Mento`, adds
+  that folder to your `PATH`, creates the Start Menu entry and starts the panel icon at login.
+- **macOS** (Apple Silicon): `Mento-<version>-macos-arm64.dmg`, drag `Mento.app` to
+  Applications. It is not notarized (ad hoc signature only): the first time, right-click the
+  app, *Open*, then *Open* again, or *System Settings → Privacy & Security → Open Anyway*;
+  from a terminal, `xattr -dr com.apple.quarantine /Applications/Mento.app`. macOS asks for
+  the microphone on the first recording. The app is the menu bar icon; the command is inside
+  it: `sudo ln -s /Applications/Mento.app/Contents/MacOS/mento /usr/local/bin/mento`, then
+  `mento install` to start the icon at login.
+
+### Linux, and developers: uv
+
+```bash
+uv tool install git+https://github.com/otomata-tech/mento
+mento install   # panel icon at login, app menu entry, Claude Code plugin
+mento setup     # speaker name, tokens, transcription engine
+```
+
+This works on macOS (Intel included) and Windows too. ffmpeg comes with the package.
+
+### Per platform
+
+Recording is used daily on Linux; on macOS and Windows the CI builds and tests the apps and
+runs a transcription, but capture has not been tried on real hardware yet.
+
+- **Linux**: PulseAudio or PipeWire. The panel icon uses AppIndicator from the system
+  Python (`gir1.2-ayatanaappindicator3-0.1`, built in on Ubuntu).
+- **Windows**: the system audio is captured natively (WASAPI loopback).
+- **macOS**: there is no system audio capture without a virtual device: install
+  [BlackHole](https://github.com/ExistentialAudio/BlackHole) or Background Music;
+  otherwise only the mic is recorded. Native capture (ScreenCaptureKit) and monochrome
+  menu bar icons are not there yet.
+
+## Usage
 
 ```bash
 mento start --with "Camille Roux" --prompt "Acme, DSN"   # mic left, system audio right
@@ -11,47 +80,22 @@ mento refine last --speakers 3   # full transcription, voices told apart
 mento search "budget" -C 2
 ```
 
-## Install
+Or from the panel icon (`mento tray`): start, pause, stop, refine, recent recordings.
 
-```bash
-uv tool install git+https://github.com/otomata-tech/mento
-mento install   # panel icon at login, app menu entry, Claude Code plugin
-mento setup     # speaker name, tokens, transcription engine
+## Claude Code plugin
+
+The repo is a Claude Code plugin (and its own marketplace) shipping the `mento` skill: a
+session starts the meeting with the project's vocabulary and participants, follows the live
+transcript, refines it when who said what matters, names the speakers, then writes the
+minutes where the project lives. `mento install` enables it in every Claude Code config dir;
+by hand:
+
+```
+/plugin marketplace add otomata-tech/mento
+/plugin install mento@mento
 ```
 
-ffmpeg comes with the package. Recording is used daily on Linux; on macOS and Windows
-the CI runs the test suite, but capture has not been tried on real hardware yet. Per platform:
-
-- **Linux**: PulseAudio or PipeWire. The panel icon uses AppIndicator from the system
-  Python (`gir1.2-ayatanaappindicator3-0.1`, built in on Ubuntu).
-- **Windows**: the system audio is captured natively (WASAPI loopback).
-- **macOS**: there is no system audio capture without a virtual device — install
-  [BlackHole](https://github.com/ExistentialAudio/BlackHole) or Background Music;
-  otherwise only the mic is recorded.
-
-### Desktop apps (Windows, macOS)
-
-The [Build workflow](.github/workflows/build.yml) makes a Windows installer
-(`Mento-<version>-windows-x64-setup.exe`) and a macOS app for Apple Silicon
-(`Mento-<version>-macos-arm64.dmg`), kept as artifacts of each run. They bundle Python,
-ffmpeg and the local transcription engine; the Whisper model is downloaded on first use.
-
-- **Windows**: the installer needs no admin rights. It puts `mento` and `mento-tray` in
-  `%LOCALAPPDATA%\Programs\Mento`, adds that folder to your `PATH`, creates the Start
-  Menu entry and starts the panel icon at login. It is not signed: SmartScreen warns
-  about an unknown publisher — *More info*, then *Run anyway*.
-- **macOS**: drag `Mento.app` to Applications. It is not notarized (ad hoc signature
-  only): the first time, right-click the app, *Open*, then *Open* again — or *System
-  Settings → Privacy & Security → Open Anyway*; from a terminal,
-  `xattr -dr com.apple.quarantine /Applications/Mento.app`. macOS asks for the microphone
-  on the first recording. The app is the menu bar icon; the command is inside it:
-  `sudo ln -s /Applications/Mento.app/Contents/MacOS/mento /usr/local/bin/mento`, then
-  `mento install` to start the icon at login.
-  System audio still needs BlackHole (above); native capture (ScreenCaptureKit, a Swift
-  helper) is the next step, and so are monochrome *template* menu bar icons (pystray shows
-  the colour ones).
-
-## Transcription
+## Transcription engines
 
 Three engines, chosen with `--engine`, `mento engine <name>`, the panel icon's
 *Transcription* menu, or `TRANSCRIBE_ENGINE`:
@@ -72,6 +116,14 @@ Three engines, chosen with `--engine`, `mento engine <name>`, the panel icon's
 Without `TRANSCRIBE_ENGINE`, mento uses WhisperX when it is installed and an NVIDIA GPU
 is there (`nvidia-smi`), else `local`. An engine asked for and unavailable is an error,
 never silently replaced.
+
+## mento.cc
+
+[mento.cc](https://mento.cc) is an optional online service: store and share recordings
+(`mento push`), record from a phone, and give agents access through its MCP server. The CLI
+works without it.
+
+## Transcripts
 
 On dual-track recordings, the local speaker (`LOCAL_SPEAKER`) is pinned from the mic
 track; diarization only tells the remote speakers apart. Remote voices that are not told
@@ -200,18 +252,6 @@ Every read command takes `--json`; every command takes `--help`.
     └── meta.json          # start, duration, participants, transcription settings
 ```
 
-## Claude Code plugin
-
-The repo is a Claude Code plugin (and its own marketplace) shipping the
-`mento` skill: a session starts the meeting with the mission's vocabulary and
-participants, refines its transcript when who said what matters, names the speakers, then writes the minutes where
-the project lives. `mento install` enables it in every Claude Code config
-dir; by hand:
-
-```
-/plugin install mento --marketplace otomata-tech/mento
-```
-
 ## Development
 
 ```bash
@@ -219,6 +259,10 @@ uv sync
 uv run pytest -q
 uv tool install -e .   # the installed command follows the checkout
 ```
+
+Releases: the [Build workflow](.github/workflows/build.yml) builds the Windows installer and
+the macOS disk image on every run; a tag `vX.Y.Z` matching the version of `pyproject.toml`
+also publishes them as a GitHub Release.
 
 ## License
 
