@@ -14,12 +14,20 @@ diarized ones when diarization found a single remote voice. With several remote
 voices for one participant, or several participants, the labels stay: the agent
 attributes them from the list kept in meta.json. Transcripts made before kept
 OTHERS for REMOTE: it is read as any other speaker label.
+
+Loops (clean): Whisper sometimes repeats a few words over and over, within a segment
+or over consecutive segments. A run of at least MIN_REPEATS repetitions covering at
+least LOOP_WORDS words is cut to its first occurrence: "oui, oui, oui" stays, a phrase
+said ten times does not. The live and the final transcript share this rule.
 """
 
 import array
 import math
+import re
 import sys
+import zlib
 
+from .local_whisper import COMPRESSION_RATIO
 from .media import ffmpeg
 
 SAMPLE_RATE = 4000  # energy only: the speech band below 2 kHz is enough
@@ -29,6 +37,9 @@ BLEED_MARGIN_DB = 10.0  # local speech must beat the speaker leak by this much
 MIN_REMOTE_ACTIVITY = 0.05  # below this, nothing plays remotely: in-room meeting
 REMOTE = "Interlocuteurs"  # remote speakers, not told apart
 UNKNOWN = "UNKNOWN"
+MIN_REPEATS = 3  # repetitions of the same words in a row that make a loop…
+LOOP_WORDS = 8  # …when they cover this many words
+MAX_LOOP_UNIT = 20  # words of the longest phrase looked for
 
 
 def load_channels(audio):
@@ -81,6 +92,86 @@ def is_local(frames, start, end):
     span = range(int(start * 10), min(int(end * 10) + 1, len(local)))
     n_active = sum(active[i] for i in span)
     return n_active > 0 and sum(local[i] for i in span) >= n_active / 2
+
+
+def compression_ratio(text):
+    """Whisper's measure of repetition: size of the text over its gzip size."""
+    data = text.encode("utf-8")
+    return len(data) / len(zlib.compress(data)) if data else 0.0
+
+
+def tokens(text):
+    """Words of a text with their punctuation, a detached one ("Papa ?") kept with its word."""
+    found = []
+    for token in text.split():
+        if found and not re.search(r"\w", token):
+            found[-1] += " " + token
+        else:
+            found.append(token)
+    return found
+
+
+def words(text):
+    """tokens as compared for loops: case and surrounding punctuation ignored."""
+    return [re.sub(r"^\W+|\W+$", "", t.casefold()) for t in tokens(text)]
+
+
+def loop_at(items, i):
+    """(length, repetitions) of the longest loop starting at items[i], None without one."""
+    best = None
+    for n in range(1, min(MAX_LOOP_UNIT, len(items) - i) + 1):
+        unit, reps = items[i:i + n], 1
+        while items[i + reps * n:i + (reps + 1) * n] == unit:
+            reps += 1
+        if reps >= MIN_REPEATS and n * reps >= LOOP_WORDS and (not best or n * reps > best[0] * best[1]):
+            best = n, reps
+    return best
+
+
+def drop_repeats(text):
+    """The text with each loop cut to its first occurrence, ended like the last one."""
+    found, norm = tokens(text), words(text)
+    kept, i = [], 0
+    while i < len(found):
+        loop = loop_at(norm, i)
+        if loop:
+            n, reps = loop
+            kept += found[i:i + n - 1] + [found[i + n * reps - 1]]
+            i += n * reps
+        else:
+            kept.append(found[i])
+            i += 1
+    return " ".join(kept)
+
+
+def clean(segments):
+    """(segments without loops, whether there was one). A loop within a segment is cut;
+    the same text over MIN_REPEATS consecutive segments of a speaker is kept once, over
+    their span. A text that compresses like Whisper's loops counts as one too, left
+    as it is."""
+    looped = False
+    out = []
+    for seg in segments:
+        text = seg.get("text", "")
+        cut = drop_repeats(text)
+        if cut != " ".join(text.split()):
+            seg, looped = {**seg, "text": cut}, True
+        looped |= compression_ratio(text) > COMPRESSION_RATIO
+        out.append(seg)
+    kept, i = [], 0
+    while i < len(out):
+        key = (out[i].get("speaker"), words(out[i].get("text", "")))
+        j = i + 1
+        while j < len(out) and (out[j].get("speaker"), words(out[j].get("text", ""))) == key:
+            j += 1
+        if j - i >= MIN_REPEATS and (j - i) * len(key[1]) >= LOOP_WORDS:
+            last = out[j - 1]
+            kept.append({**out[i], **({"end": last["end"]} if "end" in last else {})})
+            looped = True
+        else:
+            kept += out[i:j]
+        i = j
+    return kept, looped
 
 
 def remote_participants(participants, local_speaker):

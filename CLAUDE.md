@@ -45,8 +45,10 @@ commande : il amène PyTorch et impose sa version de Python.
   l'injection (`context.txt` : `mento context`, `--prompt`, page mento.cc), et les participants
   (`context.participants` : déclarés dans `meta.json` par `--with` ou la page, puis lignes
   `Participants : …`) ; local et whisperx
-  reçoivent aussi la fin du texte déjà transcrit. `LIVE_PUSH=1` : `push.LivePush` envoie les
-  lignes (`POST /recordings/{id}/live`, idempotent par seq) et rapporte le contexte et les
+  reçoivent aussi la fin du texte déjà transcrit, sauf celle d'un morceau qui a bouclé.
+  Boucles de Whisper (même suite de mots ≥ 3 fois, ≥ 8 mots) coupées à une occurrence par
+  `transcript.clean`, au live comme au transcript final (tous moteurs).
+  `LIVE_PUSH=1` : `push.LivePush` envoie les lignes (`POST /recordings/{id}/live`, idempotent par seq) et rapporte le contexte et les
   participants de la page (`participants` absent = serveur plus ancien, pas de synchro).
   Moteur local : `InProcessWhisper`, modèle chargé au démarrage dans le fil de la boucle.
   Moteur whisperx : `whisper_worker.py` tourne sous le Python de l'outil WhisperX
@@ -72,8 +74,12 @@ commande : il amène PyTorch et impose sa version de Python.
 ## Pièges
 
 - `local_whisper.py` n'importe aucun module mento (chargé aussi par `whisper_worker.py`
-  sous un autre Python). mlx-whisper déclare torch en dépendance sans l'importer pour
-  transcrire. Ses streams MLX sont liés au fil qui les crée : charger et transcrire dans
+  sous un autre Python). Vocabulaire : `hotwords` de faster-whisper (remis dans l'amorce de
+  chaque fenêtre de 30 s, terminé par un point sinon le texte suivant perd sa ponctuation),
+  fin du texte en `initial_prompt` ; mlx-whisper n'a pas de hotwords, tout va dans
+  l'amorce. `condition_on_previous_text` coupé (moteur de boucles), `no_repeat_ngram_size`
+  à 10 (faster-whisper seul ; `repetition_penalty` testé, perd des mots). mlx-whisper déclare
+  torch en dépendance sans l'importer pour transcrire. Ses streams MLX sont liés au fil qui les crée : charger et transcrire dans
   le même fil.
 - `whisper_worker.py` : le WAV est lu à la main (le décodeur PyAV de faster-whisper casse
   sur la version que WhisperX épingle) et `import torch` précède faster-whisper sur cuda

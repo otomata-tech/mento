@@ -157,8 +157,8 @@ class FakeWhisper:
         FakeWhisper.loads += 1
         self.prompts = []
 
-    def segments(self, audio, *, language=None, prompt=None):
-        self.prompts.append(prompt)
+    def segments(self, audio, *, language=None, vocab="", previous=""):
+        self.prompts.append((vocab, previous))
         yield {"start": 0.0, "end": 1.0, "text": f" {len(audio)} samples"}
 
 
@@ -172,7 +172,7 @@ def test_local_runner_loads_the_model_once(cfg, tmp_path, monkeypatch):
     assert runner(wav, cfg, language="fr", vocab="DSN")[0]["text"] == " 16000 samples"
     runner(wav, cfg, language="fr", vocab="DSN", previous="la suite")
     assert FakeWhisper.loads == 1
-    assert runner.whisper.prompts == ["DSN", "DSN.\nla suite"]
+    assert runner.whisper.prompts == [("DSN", ""), ("DSN", "la suite")]
 
 
 def test_local_pieces_are_long(cfg, session, recording):
@@ -191,7 +191,8 @@ for line in sys.stdin:
     elif req["wav"] == "die":
         sys.exit(1)
     else:
-        print(json.dumps({"segments": [{"start": 0, "end": 1, "text": req["prompt"]}]}), flush=True)
+        text = req["vocab"] + "|" + req["previous"]
+        print(json.dumps({"segments": [{"start": 0, "end": 1, "text": text}]}), flush=True)
 """
 
 
@@ -202,16 +203,16 @@ def test_local_whisper_keeps_one_worker(cfg, tmp_path, monkeypatch):
     runner = live.LocalWhisper(cfg, "small")
     runner.cmd = [sys.executable, str(script)]
     try:
-        assert runner("a.wav", cfg, language="fr", vocab="DSN")[0]["text"] == "DSN"
+        assert runner("a.wav", cfg, language="fr", vocab="DSN")[0]["text"] == "DSN|"
         proc = runner.proc
-        assert runner("b.wav", cfg, language="fr", vocab="Acme")[0]["text"] == "Acme"
+        assert runner("b.wav", cfg, language="fr", vocab="Acme", previous="la suite")[0]["text"] == "Acme|la suite"
         assert runner.proc is proc  # model loaded once
         with pytest.raises(live.LiveError, match="bad wav"):
             runner("boom", cfg, language="", vocab="")
         with pytest.raises(live.LiveError, match="died"):
             runner("die", cfg, language="", vocab="")
         assert runner.proc is None
-        assert runner("c.wav", cfg, language="", vocab="x")[0]["text"] == "x"  # restarted
+        assert runner("c.wav", cfg, language="", vocab="x")[0]["text"] == "x|"  # restarted
     finally:
         runner.close()
 
@@ -224,6 +225,22 @@ def test_whisperx_pieces_are_short_and_follow_on(cfg, session, recording):
     lv.transcribe_piece(paths, end)
     lv.transcribe_piece(*lv.next_piece())
     assert calls[0]["previous"] == "" and calls[1]["previous"] == "piece 1"
+
+
+def test_a_loop_is_cut_and_kept_out_of_the_next_prompt(cfg, session, recording):
+    calls = []
+    texts = [" On avance.", " Et on l'aide, et on l'aide, et on l'aide, et on l'aide.", " Bon.", " Voilà."]
+
+    def looping(wav, cfg_, **kw):
+        calls.append(kw)
+        return [{"start": 0, "end": 1, "text": texts[len(calls) - 1]}]
+
+    lv = live.Live(recording, cfg, engine="whisperx", runner=looping, session=session)
+    for _ in texts:
+        lv.transcribe_piece(*lv.next_piece())
+    lines = live.live_file(recording).read_text(encoding="utf-8").splitlines()
+    assert lines[1].endswith(": Et on l'aide.")
+    assert [c["previous"] for c in calls] == ["", "On avance.", "On avance.", "On avance. Bon."]
 
 
 def test_context_is_read_again_before_each_piece(cfg, session, recording):

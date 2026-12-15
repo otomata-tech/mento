@@ -1,4 +1,8 @@
+import sys
+import types
+
 import httpx
+import numpy as np
 import pytest
 
 from mento import context
@@ -67,12 +71,13 @@ def test_pipeline_writes_transcript_and_meta(cfg, monkeypatch):
     def fake(wav, cfg_, **kw):
         calls.update(kw)
         assert wav.exists()
-        return [{"start": 0.5, "end": 1.5, "speaker": "SPEAKER_00", "text": " Bonjour l'équipe"}]
+        return [{"start": 0.5, "end": 1.5, "speaker": "SPEAKER_00",
+                 "text": " Bonjour l'équipe, on y va, on y va, on y va, on y va"}]
 
     monkeypatch.setitem(tr.RUNNERS, "whisperx", fake)
     path = tr.transcribe(cfg, folder=folder, engine="whisperx", prompt="DSN", speakers="2-4",
                          names=["Camille Roux", "Jean Martin"], out=lambda _: None)
-    assert path.read_text(encoding="utf-8") == "[00:00] SPEAKER_00: Bonjour l'équipe\n"
+    assert path.read_text(encoding="utf-8") == "[00:00] SPEAKER_00: Bonjour l'équipe, on y va\n"  # loop cut
     assert calls["speakers"] == (2, 4) and calls["vocab"] == "Claude, Oto, Camille Roux, Jean Martin, DSN"
     meta = read_meta(folder)["transcription"]
     assert meta["engine"] == "whisperx" and meta["speakers"] == "2-4" and meta["dual_track"] is False
@@ -109,8 +114,8 @@ def test_local_engine_pins_the_local_speaker_and_others(cfg, monkeypatch):
     seen = {}
 
     class Whisper:
-        def segments(self, audio, *, language=None, prompt=None):
-            seen.update(samples=len(audio), language=language, prompt=prompt)
+        def segments(self, audio, *, language=None, vocab="", previous=""):
+            seen.update(samples=len(audio), language=language, vocab=vocab, previous=previous)
             yield {"start": 0.2, "end": 2.5, "text": " Bonjour."}
             yield {"start": 3.5, "end": 5.5, "text": " Salut."}
 
@@ -119,7 +124,8 @@ def test_local_engine_pins_the_local_speaker_and_others(cfg, monkeypatch):
     path = tr.transcribe(cfg, folder=folder, engine="local", language="fr", out=printed.append)
     assert path.read_text(encoding="utf-8") == "[00:00] Alexis: Bonjour.\n[00:03] Interlocuteurs: Salut.\n"
     assert seen["model"] == "large-v3-turbo" and seen["language"] == "fr"
-    assert seen["prompt"] == "Claude, Oto" and 5.5 * 16000 < seen["samples"] < 6.5 * 16000
+    assert seen["vocab"] == "Claude, Oto" and seen["previous"] == ""
+    assert 5.5 * 16000 < seen["samples"] < 6.5 * 16000
     assert "Bonjour." in printed
     meta = read_meta(folder)["transcription"]
     assert meta["engine"] == "local" and meta["dual_track"] is True and meta["participants"] == []
@@ -153,3 +159,45 @@ def make_tone(tmp_path):
     path = tmp_path / "tone.wav"
     ffmpeg("-f", "lavfi", "-i", "sine=d=1", "-ar", "48000", str(path))
     return path
+
+
+class FakeModel:
+    """faster_whisper.WhisperModel, keeping what transcribe was given."""
+    def __init__(self, *args, **kw):
+        self.kw = None
+
+    def transcribe(self, audio, **kw):
+        self.kw = kw
+        return iter([types.SimpleNamespace(start=0, end=1, text=" Bonjour")]), None
+
+
+def test_faster_whisper_takes_the_vocabulary_as_hotwords(monkeypatch):
+    from mento import local_whisper
+    monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=FakeModel))
+    whisper = local_whisper.FasterWhisper("small")
+    segments = list(whisper.segments(np.zeros(16000, np.float32), language="fr",
+                                     vocab="Acme, DSN", previous="la suite"))
+    assert segments == [{"start": 0.0, "end": 1.0, "text": " Bonjour"}]
+    kw = whisper.model.kw
+    assert kw["hotwords"] == "Acme, DSN." and kw["initial_prompt"] == "la suite"
+    assert kw["condition_on_previous_text"] is False and kw["compression_ratio_threshold"] == 2.4
+    assert kw["log_prob_threshold"] == -1.0 and kw["no_speech_threshold"] == 0.6
+    assert kw["no_repeat_ngram_size"] == 10
+    list(whisper.segments(np.zeros(16000, np.float32)))
+    assert whisper.model.kw["hotwords"] is None and whisper.model.kw["initial_prompt"] is None
+
+
+def test_mlx_whisper_puts_the_vocabulary_in_the_prompt(monkeypatch):
+    from mento import local_whisper
+    seen = []
+
+    def transcribe(audio, **kw):
+        seen.append(kw)
+        return {"segments": [{"start": 0, "end": 1, "text": " Bonjour"}]}
+
+    monkeypatch.setitem(sys.modules, "mlx_whisper", types.SimpleNamespace(transcribe=transcribe))
+    whisper = local_whisper.MlxWhisper("small")
+    list(whisper.segments(np.zeros(16000, np.float32), vocab="Acme, DSN", previous="la suite"))
+    assert seen[-1]["initial_prompt"] == "Acme, DSN.\nla suite"  # no hotwords in mlx-whisper
+    assert seen[-1]["condition_on_previous_text"] is False and seen[-1]["logprob_threshold"] == -1.0
+    assert "hotwords" not in seen[-1] and "no_repeat_ngram_size" not in seen[-1]
