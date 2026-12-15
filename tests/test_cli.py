@@ -54,7 +54,8 @@ def test_start_runs_live_by_default_and_records_without_it(cfg, session, monkeyp
     started, lives = [], []
     folder = cfg.recordings_dir / "x"
     folder.mkdir()
-    monkeypatch.setattr(cli.control, "start", lambda s, d: (started.append(1), (folder, {"system_audio": True}))[1])
+    monkeypatch.setattr(cli.control, "start",
+                        lambda s, d, name: (started.append(name), (folder, {"system_audio": True}))[1])
     monkeypatch.setattr(cli.control, "start_live", lambda *a: lives.append(a))
     monkeypatch.setattr(cli, "live_engine", lambda c, a: ("whisperx", "large-v3-turbo"))
     args = cli.build_parser().parse_args(["start"])
@@ -70,7 +71,34 @@ def test_start_runs_live_by_default_and_records_without_it(cfg, session, monkeyp
     with pytest.raises(cli.LiveError):
         cli.cmd_start(cfg, session, cli.build_parser().parse_args(["start", "--live"]))
     cli.cmd_start(cfg, session, cli.build_parser().parse_args(["start", "--no-live"]))
-    assert len(started) == 3
+    assert started == [None, None, None]
+
+
+def test_start_with_participants_names_the_folder(cfg, session, monkeypatch, tmp_path, capsys):
+    from mento import cli, context
+    monkeypatch.chdir(tmp_path)
+    names = []
+    folder = cfg.recordings_dir / "x"
+    folder.mkdir(parents=True)
+    monkeypatch.setattr(cli.control, "start",
+                        lambda s, d, name: (names.append(name), (folder, {"system_audio": True}))[1])
+    cli.cmd_start(cfg, session, cli.build_parser().parse_args(
+        ["start", "--no-live", "--with", "Alexis, Camille Roux", "--prompt", "Participants : Jean Martin"]))
+    assert names == ["camille_roux_jean_martin"]  # the local speaker left out
+    assert context.declared(folder) == ["Alexis", "Camille Roux"]
+    assert "Participants  Alexis, Camille Roux, Jean Martin" in capsys.readouterr().out
+
+
+def test_named_folder_takes_a_number_when_it_exists(cfg, session):
+    from mento import control
+
+    def spawn(folder):
+        session.write(status="recording", folder=str(folder))
+
+    first, _ = control.start(session, cfg.recordings_dir, name="camille_roux", spawn=spawn)
+    session.clear()
+    second, _ = control.start(session, cfg.recordings_dir, name="camille_roux", spawn=spawn)
+    assert first.name.endswith("_camille_roux") and second.name == first.name + "_2"
 
 
 def test_engine_is_stored_without_the_environment(tmp_path, monkeypatch, capsys):

@@ -10,7 +10,8 @@ Every engine gets the same input — a 16 kHz mono downmix in which, for
 dual-track recordings, each channel was levelled on its own (the system
 channel follows the output volume and can sit 20 dB below the mic) — and
 return segments {start, end, speaker, text}. transcript.py then pins the
-local speaker from the mic track and writes the lines.
+local speaker from the mic track, names the remote side after the only remote
+participant when it can, and writes the lines.
 
 WhisperX is a separate tool (`uv tool install whisperx`): it brings PyTorch
 and pins its own Python, so it is called as a command, never imported.
@@ -216,14 +217,16 @@ RUNNERS = {"local": run_local, "whisperx": run_whisperx, "voxtral": run_voxtral}
 # ── Pipeline ─────────────────────────────────────────────────────────────────
 
 def transcribe(cfg, *, folder=None, file=None, engine=None, prompt="", speakers="",
-               language=None, model=None, out=print):
-    """Transcribes a recording folder or a media file; returns the transcript path."""
+               language=None, model=None, names=(), out=print):
+    """Transcribes a recording folder or a media file; returns the transcript path. `names`:
+    participants given on top of the recording's (context.participants)."""
     engine = resolve_engine(cfg, engine)
     span = parse_speakers(speakers)
     language = cfg.get("WHISPER_LANGUAGE") if language is None else language
     model = model or default_model(cfg, engine)
     context.check_config(cfg)
-    vocab = context.vocabulary(folder, prompt=prompt) if folder else context.vocabulary(prompt=prompt)
+    vocab = context.vocabulary(folder, prompt=prompt, names=names)
+    participants = context.participants(folder, prompt=prompt, names=names)
     if len(vocab) > PROMPT_WARN_CHARS:
         out(f"Vocabulary is {len(vocab)} chars — Whisper keeps only ~220 tokens, the start is dropped")
 
@@ -248,7 +251,7 @@ def transcribe(cfg, *, folder=None, file=None, engine=None, prompt="", speakers=
         wav = prepare_input(audio, dual_track, tmp)
         segments = RUNNERS[engine](wav, cfg, model=model, language=language, vocab=vocab,
                                    speakers=span, log_path=out_dir / f"{engine}.log", out=out)
-        lines = format_lines(segments, audio, dual_track, cfg.get("LOCAL_SPEAKER"))
+        lines = format_lines(segments, audio, dual_track, cfg.get("LOCAL_SPEAKER"), participants)
     if not lines:
         raise TranscribeError("empty transcript — the audio may be silent")
     transcript.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -258,6 +261,7 @@ def transcribe(cfg, *, folder=None, file=None, engine=None, prompt="", speakers=
             "transcribed_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
             "engine": engine, "model": model, "language": language or "",
             "speakers": speakers, "prompt": vocab, "dual_track": dual_track,
+            "participants": participants,
         }})
     return transcript
 

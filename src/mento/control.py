@@ -33,7 +33,9 @@ def spawn_recorder(folder):
     spawn_detached("mento.recorder", folder, log_name="recorder.log")
 
 
-def start(session, recordings_dir, spawn=spawn_recorder):
+def start(session, recordings_dir, name=None, spawn=spawn_recorder):
+    """Starts the recorder in a new folder: recording_<date>_<time>, or <date>_<name> (as
+    `mento rename` makes them; _2, _3… when it exists)."""
     status = session.status()
     if status in ("failed", "interrupted"):
         raise ControlError(f"previous recording {status} — run 'mento stop' first")
@@ -41,7 +43,11 @@ def start(session, recordings_dir, spawn=spawn_recorder):
         raise ControlError(f"already {status}: {Path(session.read()['folder']).name}")
 
     now = dt.datetime.now().astimezone()
-    folder = Path(recordings_dir) / f"recording_{now:%Y%m%d_%H%M%S}"
+    folder = Path(recordings_dir) / (f"{now:%Y%m%d}_{name}" if name else f"recording_{now:%Y%m%d_%H%M%S}")
+    n = 1
+    while name and folder.exists():
+        n += 1
+        folder = Path(recordings_dir) / f"{now:%Y%m%d}_{name}_{n}"
     folder.mkdir(parents=True)
     set_meta(folder, {"started_at": now.isoformat(timespec="seconds")})
     session.clear()

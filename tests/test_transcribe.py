@@ -4,7 +4,7 @@ import pytest
 from mento import context
 
 from mento import transcribe as tr
-from mento.library import read_meta
+from mento.library import read_meta, set_meta
 from mento.media import ffmpeg
 
 
@@ -71,11 +71,12 @@ def test_pipeline_writes_transcript_and_meta(cfg, monkeypatch):
 
     monkeypatch.setitem(tr.RUNNERS, "whisperx", fake)
     path = tr.transcribe(cfg, folder=folder, engine="whisperx", prompt="DSN", speakers="2-4",
-                         out=lambda _: None)
+                         names=["Camille Roux", "Jean Martin"], out=lambda _: None)
     assert path.read_text(encoding="utf-8") == "[00:00] SPEAKER_00: Bonjour l'équipe\n"
-    assert calls["speakers"] == (2, 4) and calls["vocab"] == "Claude, Oto, DSN"
+    assert calls["speakers"] == (2, 4) and calls["vocab"] == "Claude, Oto, Camille Roux, Jean Martin, DSN"
     meta = read_meta(folder)["transcription"]
     assert meta["engine"] == "whisperx" and meta["speakers"] == "2-4" and meta["dual_track"] is False
+    assert meta["participants"] == ["Camille Roux", "Jean Martin"]  # for the agent to attribute
 
 
 def test_unknown_engine(cfg):
@@ -98,7 +99,7 @@ def test_engine_resolution(cfg, monkeypatch, setting, which, expected):
 
 
 def test_local_engine_pins_the_local_speaker_and_others(cfg, monkeypatch):
-    """No diarization: the mic track gives LOCAL_SPEAKER, the rest is OTHERS."""
+    """No diarization: the mic track gives LOCAL_SPEAKER, the rest is the remote side."""
     folder = cfg.recordings_dir / "20261119_local"
     folder.mkdir()
     ffmpeg("-f", "lavfi", "-i", "sine=f=300:d=6", "-filter_complex",
@@ -116,12 +117,17 @@ def test_local_engine_pins_the_local_speaker_and_others(cfg, monkeypatch):
     monkeypatch.setattr(tr.local_whisper, "load", lambda model: seen.update(model=model) or Whisper())
     printed = []
     path = tr.transcribe(cfg, folder=folder, engine="local", language="fr", out=printed.append)
-    assert path.read_text(encoding="utf-8") == "[00:00] Alexis: Bonjour.\n[00:03] OTHERS: Salut.\n"
+    assert path.read_text(encoding="utf-8") == "[00:00] Alexis: Bonjour.\n[00:03] Interlocuteurs: Salut.\n"
     assert seen["model"] == "large-v3-turbo" and seen["language"] == "fr"
     assert seen["prompt"] == "Claude, Oto" and 5.5 * 16000 < seen["samples"] < 6.5 * 16000
     assert "Bonjour." in printed
     meta = read_meta(folder)["transcription"]
-    assert meta["engine"] == "local" and meta["dual_track"] is True
+    assert meta["engine"] == "local" and meta["dual_track"] is True and meta["participants"] == []
+    # A single remote participant, declared at start: the remote side carries their name
+    set_meta(folder, {"participants": ["Camille Roux"]})
+    path = tr.transcribe(cfg, folder=folder, engine="local", language="fr", out=printed.append)
+    assert path.read_text(encoding="utf-8") == "[00:00] Alexis: Bonjour.\n[00:03] Camille Roux: Salut.\n"
+    assert read_meta(folder)["transcription"]["participants"] == ["Camille Roux"]
 
 
 def test_local_engine_errors(monkeypatch):

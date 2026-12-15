@@ -100,3 +100,19 @@ def test_set_meta_merges_nested(root):
     library.set_meta(folder, {"transcription": {"dual_track": True}})
     assert library.read_meta(folder) == {"duration_s": 60,
                                          "transcription": {"model": "large-v3", "dual_track": True}}
+
+
+def test_slug_of_names():
+    assert library.slug_of(["Camille Roux", "Hélène O'Brien"]) == "camille_roux_helene_o_brien"
+    assert library.slug_of(["Maximilienne de la Tour", "Bartholomé Fontaine-Lacroix"]) == \
+        "maximilienne_de_la_tour_bartholome_fontaine"  # 50 chars at most, cut between words
+    assert library.slug_of(["李"]) == "" and library.slug_of([]) == ""
+
+
+def test_show_participants(root, capsys):
+    library.set_meta(root / "20261118_atelier_paie", {
+        "participants": ["Camille Roux"],
+        "transcription": {"engine": "whisperx", "participants": ["Camille Roux", "Jean Martin"]}})
+    library.do_show(root, args(ref="paie"))
+    out = capsys.readouterr().out
+    assert "with      Camille Roux\n" in out and "participants   Camille Roux, Jean Martin" in out

@@ -101,8 +101,9 @@ class LivePush:
     """Sends the live transcript of a recording in progress to mento.cc, line by line.
 
     POST /recordings/{id}/live {lines: [{seq, text}], status} is idempotent by seq, and
-    answers the context set on the recording's page, which the live transcription reads
-    back before each piece.
+    answers the context and the participants set on the recording's page, which the live
+    transcription reads back before each piece. `participants` is None while the server
+    does not answer them (before mento.cc knew participants).
     """
 
     def __init__(self, folder, token, base_url=DEFAULT_URL, client=None):
@@ -114,6 +115,7 @@ class LivePush:
         self.client = client or httpx.Client(timeout=30)
         self.rid = None
         self.context = ""
+        self.participants = None
 
     def open(self):
         """Creates the recording on mento.cc (or finds it again): its id."""
@@ -131,6 +133,7 @@ class LivePush:
         reply = check(self.client.post(f"{self.api}/recordings/{self.open()}/live", headers=self.auth,
                                        json=body), "live").json()
         self.context = reply.get("context") or ""
+        self.participants = reply.get("participants")
         return reply["next_seq"]
 
     def set_context(self, text):
@@ -138,3 +141,9 @@ class LivePush:
                               headers={**self.auth, "Content-Type": "text/plain; charset=utf-8"}),
               "live context")
         self.context = text
+
+    def set_participants(self, names):
+        reply = check(self.client.put(f"{self.api}/recordings/{self.open()}/live/participants",
+                                      headers=self.auth, json={"participants": list(names)}),
+                      "live participants").json()
+        self.participants = reply["participants"]

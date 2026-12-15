@@ -5,7 +5,7 @@ Windows — from the terminal, a panel icon, or a Claude Code session that knows
 meeting's context.
 
 ```bash
-mento start            # mic on the left channel, system audio on the right
+mento start --with "Camille Roux"   # mic on the left channel, system audio on the right
 mento pause / resume
 mento stop
 mento transcribe last --prompt "Acme, DSN, Marie Dupont" --speakers 3
@@ -62,7 +62,7 @@ Three engines, chosen with `--engine`, `mento engine <name>`, the panel icon's
   Silicon Mac, [faster-whisper](https://pypi.org/project/faster-whisper/) on the CPU
   (int8) elsewhere. Model `LOCAL_MODEL`, `large-v3-turbo` by default (~1.6 GB, downloaded
   from Hugging Face on first use). No diarization: the mic track gives `LOCAL_SPEAKER`,
-  the rest is `OTHERS` (`UNKNOWN` when no remote side played).
+  the rest is the remote side (`UNKNOWN` when no remote side played).
 - **WhisperX** (local, diarized): install it apart, it brings PyTorch and pins its own
   Python — `uv tool install whisperx --python 3.12`. Diarization needs a HuggingFace
   token (`HF_TOKEN`) and the conditions of `pyannote/speaker-diarization-community-1`
@@ -75,7 +75,9 @@ is there (`nvidia-smi`), else `local`. An engine asked for and unavailable is an
 never silently replaced.
 
 On dual-track recordings, the local speaker (`LOCAL_SPEAKER`) is pinned from the mic
-track; diarization only tells the remote speakers apart.
+track; diarization only tells the remote speakers apart. Remote voices that are not told
+apart are labelled `Interlocuteurs` (older transcripts say `OTHERS`) — or carry the name of
+the meeting's only remote participant (see *Participants*).
 
 **Live transcript**, with every recording (`LIVE=1`, the default; `mento start --no-live`
 to skip it): a process follows the tracks and transcribes a piece every ~3-6 s, cut at a
@@ -86,8 +88,9 @@ on the GPU (the one shipped with the WhisperX tool), a piece every ~3-6 s; both 
 model the end of the text already transcribed, nothing leaves the machine. `voxtral`
 sends pieces of ~10-20 s to Mistral. The context is read again before each piece (see below). With `LIVE_PUSH=1`, the
 lines also go to the recording's page on [mento.cc](https://mento.cc), where the context can
-be changed too. Live lines tell
-`LOCAL_SPEAKER` from `OTHERS` only; the diarized `transcript.txt` is still made after `stop`.
+be changed too, and the participants. Live lines tell `LOCAL_SPEAKER` from the remote side
+only (its participant's name, or `Interlocuteurs`); the diarized `transcript.txt` is still
+made after `stop`.
 
 ## Context
 
@@ -103,6 +106,24 @@ like `CLAUDE.md` files:
 Terms are separated by commas or line breaks; `#` headings, list bullets and
 `<!-- comments -->` are ignored. The live transcript and the final one both use it.
 
+## Participants
+
+Apart from the vocabulary, a meeting has participants: those declared with
+`mento start --with "Camille Roux"` (repeat it, or separate names with commas),
+`mento live --with …` during the meeting, or the participants field of the recording's page
+on mento.cc — kept in `meta.json` — then the names after `Participants :` (to the end of
+the line) in any layer of the context: `mento context "Acme, DSN. Participants : Camille Roux"`.
+Their names are vocabulary too; `LOCAL_SPEAKER` may be listed, it is left out.
+
+- A recording started with participants and no name is named after the remote ones
+  (`20261215_camille_roux`, as `mento rename` would).
+- A single remote participant: the remote side carries their name, live and in the final
+  transcript — unless diarization finds several remote voices, then the `SPEAKER_xx`
+  labels stay.
+- Several: the live transcript says `Interlocuteurs`, the final one keeps `SPEAKER_xx`;
+  the list is kept in `meta.json` (`transcription.participants`, sent by `mento push`) for
+  whoever attributes the labels.
+
 ## Commands
 
 `rec` is a recording id (folder name), a unique prefix or part of it, or `last`.
@@ -110,12 +131,12 @@ Every read command takes `--json`; every command takes `--help`.
 
 | Command | Description |
 |---------|-------------|
-| `start [--no-live]` / `pause` / `resume` / `stop [--trim]` | Record in the background (pauses excluded) |
-| `live [-f]` | Live transcript of the recording in progress (`--engine`, `--model`, `--prompt`, `--language`) |
-| `context [TEXT]` | Inject the context of the meeting in progress; without text, show its vocabulary |
+| `start [--no-live] [--with NAME]` / `pause` / `resume` / `stop [--trim]` | Record in the background (pauses excluded) |
+| `live [-f]` | Live transcript of the recording in progress (`--engine`, `--model`, `--prompt`, `--with`, `--language`) |
+| `context [TEXT]` | Inject the context of the meeting in progress; without text, show its vocabulary and participants |
 | `status [--json]` | State and duration |
 | `tray` | Panel icon: start, pause, stop, recent recordings |
-| `transcribe [rec\|file]` | `--engine`, `--prompt`, `--speakers N\|MIN-MAX`, `--language`, `--model` |
+| `transcribe [rec\|file]` | `--engine`, `--prompt`, `--with NAME`, `--speakers N\|MIN-MAX`, `--language`, `--model` |
 | `list [--since D] [--limit N]` | All recordings, newest first |
 | `show [rec]` | Duration, transcription settings, talk time per speaker |
 | `cat [rec] [--speaker S] [--from T] [--to T]` | Print a transcript |
@@ -133,8 +154,8 @@ Every read command takes `--json`; every command takes `--help`.
 └── 20261118_point_client/
     ├── audio.mp3          # stereo: mic left, system audio right
     ├── transcript.txt     # [mm:ss] SPEAKER: text
-    ├── live.txt           # live transcript, if any (LOCAL_SPEAKER / OTHERS)
-    └── meta.json          # start, duration, transcription settings
+    ├── live.txt           # live transcript, if any (LOCAL_SPEAKER / remote side)
+    └── meta.json          # start, duration, participants, transcription settings
 ```
 
 ## Claude Code plugin
