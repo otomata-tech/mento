@@ -22,6 +22,8 @@ NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW
 TRANSCRIPTION = (("here", "On this computer"), ("voxtral", "Mistral (audio sent to Mistral)"))
 NO_MISTRAL = "Mistral — set MISTRAL_API_KEY with 'mento setup'"
 ENGINE_TTL = 30  # seconds between two reads of the engine setting
+# The full transcription of the last recording, diarized: it replaces the live transcript
+REFINE, REFINING = "Refine transcript", "Refining transcript…"
 
 
 def fmt(seconds):
@@ -37,6 +39,7 @@ class Model:
         self.last_warning = None
         self.engine = {"engine": "local", "mistral": False}
         self.engine_at = None
+        self.refining = False
 
     def call(self, *args):
         return subprocess.run([*self.cli, *args], capture_output=True, text=True,
@@ -81,13 +84,31 @@ class Model:
     def visible(self, action):
         st = self.status
         return {"start": st == "idle", "pause": st == "recording", "resume": st == "paused",
-                "stop": st in ("recording", "paused", "interrupted", "failed")}[action]
+                "stop": st in ("recording", "paused", "interrupted", "failed"),
+                "refine": st == "idle"}[action]
 
     def run(self, *args):
-        """(ok, message) of a CLI action."""
+        """(ok, message) of a CLI action: the last line it printed, its error on failure."""
         res = self.call(*args)
-        msg = (res.stderr or res.stdout).strip().splitlines()
-        return res.returncode == 0, (msg[-1] if msg else args[0])
+        ok = res.returncode == 0
+        msg = (res.stdout if ok else res.stderr or res.stdout).strip().splitlines()
+        return ok, (msg[-1] if msg else args[0])
+
+    # ── Refine ───────────────────────────────────────────────────────────────
+
+    def refine_label(self):
+        return REFINING if self.refining else REFINE
+
+    def refine(self):
+        """`mento refine last`, minutes long: (ok, message). Run apart from the other actions,
+        which stay available meanwhile."""
+        if self.refining:
+            return False, "the transcript is already being refined"
+        self.refining = True
+        try:
+            return self.run("refine", "last")
+        finally:
+            self.refining = False
 
     # ── Transcription engine ─────────────────────────────────────────────────
 

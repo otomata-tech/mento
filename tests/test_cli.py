@@ -6,7 +6,8 @@ from mento import cli, config
 from mento.trim import find_cut
 
 COMMANDS = ["start", "pause", "resume", "stop", "status", "tray", "transcribe", "trim", "list", "show",
-            "cat", "search", "path", "rename", "open", "push", "setup", "install", "live", "context", "engine"]
+            "cat", "search", "path", "rename", "open", "push", "setup", "install", "live", "context", "engine",
+            "refine"]
 
 
 @pytest.mark.parametrize("command", COMMANDS)
@@ -14,7 +15,7 @@ def test_every_command_has_help(command, capsys):
     with pytest.raises(SystemExit) as exc:
         cli.main([command, "--help"])
     assert exc.value.code == 0
-    assert f"mento {command}" in capsys.readouterr().out
+    assert f"mento {'transcribe' if command == 'refine' else command}" in capsys.readouterr().out
 
 
 def test_status_idle_json(tmp_path, monkeypatch, capsys):
@@ -118,3 +119,72 @@ def test_engine_is_stored_without_the_environment(tmp_path, monkeypatch, capsys)
     assert cli.main(["engine", "auto"]) == 0
     assert "TRANSCRIBE_ENGINE: auto" in capsys.readouterr().out
     assert config.parse(file.read_text(encoding="utf-8")) == {}
+
+
+@pytest.fixture
+def stopped(cfg, session, monkeypatch):
+    """`mento stop` of a recording whose live transcript ends as the test says."""
+    from mento import live
+    folder = cfg.recordings_dir / "recording_20261215_100000"
+    folder.mkdir(parents=True)
+    monkeypatch.setattr(cli.control, "stop", lambda s: (folder, 60))
+    monkeypatch.setattr(live, "POLL_S", 0.01)
+
+    def stop(**state):
+        if state:
+            live.write_state(folder, **state)
+        return cli.main(["stop"])
+    monkeypatch.setattr(cli, "Session", lambda d: session)
+    monkeypatch.setattr(cli, "state_dir", lambda: session.dir)
+    monkeypatch.setattr(cli.Config, "load", lambda: cfg)
+    return stop
+
+
+def test_stop_without_live_only_encodes(stopped, capsys):
+    assert stopped() == 0
+    out = capsys.readouterr().out
+    assert "■ Stopped (1m00)" in out and "Transcript" not in out
+
+
+def test_stop_waits_for_the_live_transcript(stopped, capsys):
+    assert stopped(status="done", transcript="written", sent="rec_1") == 0
+    out = capsys.readouterr().out
+    assert "✓ Transcript (live):" in out and "mento refine" in out
+    assert "✓ Sent to mento.cc: recording rec_1" in out
+
+
+def test_stop_reports_a_failed_send_but_keeps_the_transcript(stopped, capsys):
+    assert stopped(status="done", transcript="written", send_error="HTTP 502") == 1
+    captured = capsys.readouterr()
+    assert "✓ Transcript (live):" in captured.out
+    assert "not sent to mento.cc: HTTP 502 — run 'mento push' to retry" in captured.err
+
+
+def test_stop_reports_a_failed_live_transcript(stopped, capsys):
+    assert stopped(status="failed", error="LiveError: empty") == 1
+    assert "live transcript failed: LiveError: empty" in capsys.readouterr().err
+
+
+def test_refine_sends_the_transcript_with_live_push(cfg, session, monkeypatch, capsys):
+    from mento import push, transcribe
+    folder = cfg.recordings_dir / "recording_20261215_100000"
+    folder.mkdir(parents=True)
+    (folder / "audio.mp3").write_bytes(b"")
+    monkeypatch.setattr(cli.Config, "load", lambda: cfg)
+    monkeypatch.setattr(cli, "Session", lambda d: session)
+    monkeypatch.setattr(cli, "state_dir", lambda: session.dir)
+    monkeypatch.setattr(transcribe, "transcribe", lambda c, **kw: kw["folder"] / "transcript.txt")
+    sent = []
+    monkeypatch.setattr(push, "push", lambda f, token, base_url: sent.append(f) or "rec_1")
+    assert cli.main(["refine", "last"]) == 0
+    assert sent == [] and "Sent" not in capsys.readouterr().out  # LIVE_PUSH=0
+
+    cfg.values.update(LIVE_PUSH="1", MENTO_API_TOKEN="mento_pat_x")
+    assert cli.main(["refine", "last"]) == 0
+    assert sent == [folder] and "✓ Sent to mento.cc: recording rec_1" in capsys.readouterr().out
+
+    def down(*a, **kw):
+        raise push.PushError("mento.cc unreachable: ConnectError")
+    monkeypatch.setattr(push, "push", down)
+    assert cli.main(["refine", "last"]) == 1
+    assert "not sent to mento.cc: mento.cc unreachable" in capsys.readouterr().err

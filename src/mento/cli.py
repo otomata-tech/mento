@@ -8,11 +8,11 @@ import sys
 import time
 from pathlib import Path
 
-from . import __version__, config, context, control, library
+from . import __version__, config, context, control, library, live
 from .config import KEYS, SECRET_KEYS, Config, state_dir
 from .context import ContextError
 from .devices import DeviceError
-from .live import LiveError, check_ready, engine_and_model
+from .live import LiveError, check_ready, engine_and_model, wait_finished
 from .media import MediaError
 from .push import PushError
 from .session import Session
@@ -89,6 +89,8 @@ def cmd_resume(cfg, session, args):
 def cmd_stop(cfg, session, args):
     folder, seconds = control.stop(session)
     print(f"■ Stopped ({fmt(seconds)})  {folder / 'audio.mp3'}")
+    if live.read_state(folder) is not None:
+        live_transcript(folder)
     if args.trim:
         from .trim import trim
         trim(folder)
@@ -119,8 +121,22 @@ def cmd_status(cfg, session, args):
             print(f"  ! {data[key]}")
 
 
+def live_transcript(folder):
+    """Waits for the live transcript of a stopped recording, which writes transcript.txt and,
+    with LIVE_PUSH=1, sends it to mento.cc."""
+    st = wait_finished(folder)
+    if st["transcript"] == "kept":
+        print(f"! transcript.txt was made meanwhile, kept: {folder / 'transcript.txt'}")
+        return
+    print(f"✓ Transcript (live): {folder / 'transcript.txt'}  —  'mento refine' to tell the voices apart")
+    if st.get("sent"):
+        print(f"✓ Sent to mento.cc: recording {st['sent']}")
+    elif st.get("send_error"):
+        raise PushError(f"transcript not sent to mento.cc: {st['send_error']} — "
+                        "run 'mento push' to retry")
+
+
 def cmd_live(cfg, session, args):
-    from . import live
     engine, model = live_engine(cfg, args)
     if args.prompt:
         set_context(cfg, current_folder(session), args.prompt)
@@ -214,6 +230,13 @@ def cmd_transcribe(cfg, session, args):
                       language=args.language, model=args.model, names=context.parse_names(args.with_),
                       **kwargs)
     print(f"✓ Transcript: {path}")
+    if "folder" in kwargs and cfg.get("LIVE_PUSH") == "1":
+        from .push import push
+        try:
+            rid = push(kwargs["folder"], cfg.get("MENTO_API_TOKEN"), base_url=cfg.get("MENTO_API_URL"))
+        except PushError as e:
+            raise PushError(f"transcript not sent to mento.cc: {e} — run 'mento push' to retry") from e
+        print(f"✓ Sent to mento.cc: recording {rid}")
 
 
 def cmd_trim(cfg, session, args):
@@ -361,9 +384,12 @@ def build_parser():
     live_args(p)
     add("pause", cmd_pause, "pause the recording (devices released)")
     add("resume", cmd_resume, "resume a paused recording")
-    p = add("stop", cmd_stop, "stop and encode audio.mp3",
-            "Stop and encode audio.mp3. Does not transcribe: run 'mento transcribe' with\n"
-            "the meeting's vocabulary and participants.")
+    p = add("stop", cmd_stop, "stop, encode audio.mp3, the live transcript becomes transcript.txt",
+            "Stop and encode audio.mp3. With a live transcript, wait for it to transcribe what it\n"
+            f"had left (at most {live.FINISH_TIMEOUT // 60} min), then it is written as transcript.txt, and sent to\n"
+            "mento.cc with LIVE_PUSH=1. The local speaker is told apart, not the remote voices:\n"
+            "'mento refine' makes the full transcription, diarized, which replaces it. Without a\n"
+            "live transcript, run 'mento transcribe' with the meeting's vocabulary and participants.")
     p.add_argument("--trim", action="store_true",
                    help="cut the trailing audio after the conversation (original kept)")
     p = add("status", cmd_status, "recording state and duration (pauses excluded)")
@@ -375,7 +401,9 @@ def build_parser():
             "once in this process, a piece every ~10-20 s; whisperx: LIVE_MODEL on the GPU,\n"
             "~3-6 s; voxtral: the Mistral API, ~10-20 s. Nothing leaves the machine but with voxtral.\n"
             "Starts with every recording (LIVE=1); otherwise starts it, then prints live.txt.\n"
-            "Remote speakers are diarized only by 'mento transcribe' after 'stop'.",
+            "At 'stop', it transcribes what it had left and becomes transcript.txt; remote speakers\n"
+            "are told apart only by 'mento refine'. Its quality depends on the context it is given\n"
+            "at start (MENTO.md, --prompt, --with).",
             epilog="Example:\n  mento live -f --prompt \"Acme, DSN\" --with \"Camille Roux\" --language fr")
     p.add_argument("-f", "--follow", action="store_true", help="keep printing until the recording stops")
     engine_args(p)
@@ -392,8 +420,10 @@ def build_parser():
     p.add_argument("text", nargs="*", help="the context to inject (replaces the previous injection)")
     add("tray", cmd_tray, "panel icon: start, pause, stop, recent recordings")
 
-    p = add("transcribe", cmd_transcribe, "transcribe a recording or a media file",
-            "Transcribe with speaker diarization into transcript.txt ([mm:ss] SPEAKER: text).\n"
+    p = add("transcribe", cmd_transcribe, "refine the transcript: full transcription, diarized",
+            "Refine the transcript: transcribe the whole audio with speaker diarization into\n"
+            "transcript.txt ([mm:ss] SPEAKER: text), replacing the one of the live transcript;\n"
+            "with LIVE_PUSH=1, it is sent to mento.cc too. A media file can be given instead.\n"
             "Dual-track recordings pin LOCAL_SPEAKER to the mic. Settings are kept in meta.json.\n"
             "local runs Whisper here, no diarization (the mic track still pins LOCAL_SPEAKER,\n"
             "the others are 'Interlocuteurs'); WhisperX runs locally with diarization (minutes of GPU:\n"
@@ -401,7 +431,8 @@ def build_parser():
             "Participants (declared, --with, 'Participants :' in the context): a single remote one names\n"
             "the remote side when diarization finds a single remote voice; they are kept in\n"
             "meta.json for whoever attributes the SPEAKER_xx labels.",
-            epilog="Example:\n  mento transcribe last --prompt \"Acme, DSN, Marie Dupont\" --speakers 3")
+            epilog="Example:\n  mento refine last --prompt \"Acme, DSN, Marie Dupont\" --speakers 3",
+            aliases=("refine",))
     p.add_argument("rec", nargs="?", help=f"{REC_HELP}, or a media file path")
     p.add_argument("--engine", choices=ENGINES,
                    help="default: TRANSCRIBE_ENGINE, else whisperx with an NVIDIA GPU, else local")

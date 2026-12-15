@@ -1,13 +1,14 @@
 ---
 name: mento
-description: Enregistrements de réunions d'Alexis (CLI mento) — retrouver, lire, chercher dans les transcripts, suivre une réunion en direct (transcript live), lancer une transcription avec le contexte de la mission (vocabulaire, participants), renommer. À charger dès qu'il est question d'une réunion enregistrée, d'un transcript ou d'un compte rendu de réunion.
+description: Enregistrements de réunions d'Alexis (CLI mento) — lancer une réunion avec le contexte de la mission (vocabulaire, participants), la suivre en direct, retrouver, lire, chercher dans les transcripts, affiner une transcription (séparation des voix), renommer. À charger dès qu'il est question d'une réunion enregistrée, d'un transcript ou d'un compte rendu de réunion.
 ---
 
 # mento
 
 CLI (Linux, macOS, Windows) qui enregistre les réunions (micro à gauche, audio
-système à droite) et les transcrit : sur le poste (moteur `local`, sans diarization,
-ou WhisperX avec une carte NVIDIA) ou par Voxtral (API Mistral). Il s'arrête au transcript : les minutes, la
+système à droite) et les transcrit en direct pendant la réunion : sur le poste (moteur
+`local`, ou WhisperX avec une carte NVIDIA) ou par Voxtral (API Mistral). Le transcript du
+direct devient celui de la réunion à l'arrêt. Il s'arrête au transcript : les minutes, la
 synthèse et le classement sont faits par la session Claude qui a le contexte de la
 mission. Le stockage et le partage passent, en option, par le service en ligne mento.cc.
 
@@ -35,14 +36,31 @@ mento path <rec>                # dossier : audio.mp3, transcript.txt, meta.json
 du participant quand il n'y en a qu'un (voir « Participants »), ou `Interlocuteurs` quand
 les voix distantes ne sont pas distinguées (`OTHERS` dans les anciens transcripts).
 
-## Transcrire
+## Le transcript d'une réunion
 
-`stop` ne transcrit pas : c'est à toi de lancer la transcription, avec ce que
-tu sais de la réunion (agenda, mission, invitation).
+**Le transcript du direct est la référence.** À `mento stop` (ou Stop dans l'icône), le
+direct transcrit ce qui lui restait, puis `live.txt` devient `transcript.txt` (même format)
+et `meta.json` le dit (`transcription.source` = `live`, moteur, modèle, participants). Avec
+`LIVE_PUSH=1`, ce transcript part aussitôt sur mento.cc : la réunion y est complète sans
+autre geste ; si l'envoi échoue, `stop` le dit et `mento push <rec>` le relance.
+L'attente est bornée (10 min) : si le direct a échoué ou n'a pas fini, `stop` le dit et
+il faut lancer `mento refine`. Sans direct (`--no-live`), `stop` ne transcrit pas.
+
+Le direct distingue Alexis (piste micro) du côté distant, mais pas les voix distantes
+entre elles : `Interlocuteurs`, ou le nom du seul participant distant.
+
+### Affiner
+
+`mento refine` (alias de `mento transcribe`) refait la transcription complète de l'audio,
+avec séparation des voix, et remplace le transcript du direct (`source` = `audio`) ; avec
+`LIVE_PUSH=1`, il l'envoie aussi sur mento.cc. Alexis peut le lancer depuis l'icône
+(« Refine transcript », sur le dernier enregistrement). **Lance-le quand l'attribution
+des répliques compte** : compte rendu à plusieurs voix distantes, citations, décisions
+à attribuer. Pour un point à deux ou une synthèse du fond, le direct suffit.
 
 ```bash
 # vocabulaire de la mission ; participants : N, ou 2-4 si incertain
-mento transcribe <rec> --prompt "Acme, URSSAF, DSN, Marie Dupont" --speakers 3 --language fr
+mento refine <rec> --prompt "Acme, URSSAF, DSN, Marie Dupont" --speakers 3 --language fr
 ```
 
 - `--prompt` s'ajoute au contexte de l'enregistrement (ses `MENTO.md` figés et ce qui a été
@@ -54,15 +72,15 @@ mento transcribe <rec> --prompt "Acme, URSSAF, DSN, Marie Dupont" --speakers 3 -
   « Participants ») ; utile si personne ne les a déclarés pendant la réunion.
 - Le moteur par défaut est `TRANSCRIBE_ENGINE` (`mento engine` l'affiche) ; non réglé :
   whisperx si l'outil WhisperX et une carte NVIDIA sont là, sinon `local`.
-  `local` ne diarise pas : la piste micro donne `LOCAL_SPEAKER`, le reste est
-  `Interlocuteurs` ou le nom du seul participant distant (tout `UNKNOWN` sans son distant) ;
-  à toi d'attribuer les répliques d'après le contenu.
+  `local` ne diarise pas : affiner avec lui ne sépare pas les voix distantes (la piste
+  micro donne `LOCAL_SPEAKER`, le reste est `Interlocuteurs` ou le nom du seul participant
+  distant, tout `UNKNOWN` sans son distant) ; pour séparer les voix, whisperx ou voxtral.
 - `--engine voxtral` envoie l'audio à Mistral (`MISTRAL_API_KEY`) : à éviter pour
   une réunion confidentielle sans l'accord d'Alexis.
 - Plusieurs minutes de GPU : lance-la en arrière-plan. Les réglages sont gardés
   dans `meta.json` (`show` les affiche) ; relancer écrase le transcript.
 
-## Après la transcription
+## Après la réunion
 
 1. Lire le transcript (`cat`), attribuer les `SPEAKER_0x` (ou `Interlocuteurs`) à des
    personnes d'après le contenu et le contexte, corriger les mots mal entendus. La liste
@@ -76,7 +94,8 @@ mento transcribe <rec> --prompt "Acme, URSSAF, DSN, Marie Dupont" --speakers 3 -
    avec des participants porte déjà leurs noms (`20261215_camille_roux`) : renomme-le
    d'après le sujet si c'est plus parlant.
 4. Si Alexis veut partager ou garder la réunion en ligne : `mento push <rec>`
-   (`--with-audio` pour le mp3) l'envoie sur mento.cc. Le push est idempotent :
+   (`--with-audio` pour le mp3) l'envoie sur mento.cc (avec `LIVE_PUSH=1`, le transcript
+   y est déjà, à l'arrêt comme après un affinage). Le push est idempotent :
    le relancer met à jour. La synthèse et le lien de partage passent ensuite par le
    serveur MCP `mento` que déclare ce plugin (connexion par le compte d'Alexis au
    premier usage, `/mcp`) : il sert aussi à retrouver une réunion déjà en ligne.
@@ -84,8 +103,20 @@ mento transcribe <rec> --prompt "Acme, URSSAF, DSN, Marie Dupont" --speakers 3 -
 ## Enregistrer
 
 ```bash
-mento start [--live | --no-live] [--with "Camille Roux"] | pause | resume | stop [--trim] | status [--json]
+mento start [--live | --no-live] [--with "Camille Roux"] [--prompt "…"] | pause | resume | stop [--trim] | status [--json]
 ```
+
+**La qualité du transcript se joue au démarrage.** Le direct ne connaît que le contexte
+qu'il a pendant la réunion : sans vocabulaire de la mission, les noms propres, sigles et
+produits sortent déformés, et le transcript de référence avec. Quand tu lances une
+réunion, passe dès `mento start` le vocabulaire de la mission et les participants :
+
+```bash
+mento start --with "Camille Roux, Jean Martin" --prompt "Acme, URSSAF, DSN, Marie Dupont"
+```
+
+Si la réunion est déjà lancée (par l'icône), fais-le juste après : `mento context "…"` et
+`mento live --with "…"`. Le seul `MENTO.md` global ne suffit pas.
 
 ## Participants
 
@@ -98,9 +129,11 @@ mento start [--live | --no-live] [--with "Camille Roux"] | pause | resume | stop
 
 Alexis (`LOCAL_SPEAKER`) peut y figurer, il est écarté. Leurs noms servent aussi de vocabulaire.
 - **Un seul participant distant** : le côté distant porte son nom, en direct et dans le
-  transcript final — sauf si la diarisation trouve plusieurs voix distantes (on ne devine
-  pas : `SPEAKER_xx` restent).
-- **Plusieurs** : le direct dit `Interlocuteurs`, le transcript final garde `SPEAKER_xx` ;
+  transcript (déclaré en cours de réunion, il nomme aussi à l'arrêt les répliques
+  d'avant) — sauf si l'affinage trouve plusieurs voix distantes (on ne devine pas :
+  `SPEAKER_xx` restent).
+- **Plusieurs** : le direct, donc le transcript à l'arrêt, dit `Interlocuteurs` ; le
+  transcript affiné garde `SPEAKER_xx` ;
   la liste est écrite dans `meta.json` (`transcription.participants`, envoyée par `mento push`)
   et c'est à toi d'attribuer chaque `SPEAKER_xx` à un nom.
 - Démarré sans nom mais avec des participants, l'enregistrement est nommé d'après eux.
@@ -131,7 +164,7 @@ mento context                                  # affiche le vocabulaire et les p
 ```
 
 **Injecte le contexte dès que tu sais de quelle réunion il s'agit**, s'il manque aux
-`MENTO.md` : sujet, vocabulaire de la mission (30 termes au plus), et les participants
+`MENTO.md` (il ne vaut que pour la suite de la réunion) : sujet, vocabulaire de la mission (30 termes au plus), et les participants
 — `mento live --with "Camille Roux"`, ou `Participants : …` en fin de
 `mento context` —, ce qui met leur nom sur les répliques quand il n'y en a qu'un.
 `mento context` remplace l'injection précédente (pas d'ajout). Avec
@@ -145,12 +178,12 @@ peut lire le direct et changer le contexte et les participants.
 présentiel). Plusieurs interlocuteurs distants ne sont pas distingués en direct.
 Pour recevoir le flux en direct, lance `mento live -f` sous l'outil Monitor (ou
 en arrière-plan) : chaque ligne arrive comme un événement pendant que tu continues, et
-la commande s'arrête seule au stop. Jamais au premier plan : elle bloque jusqu'à la fin
+la commande s'arrête seule une fois le stop passé et la fin transcrite. Jamais au premier plan : elle bloque jusqu'à la fin
 de la réunion. Pour un coup d'œil ponctuel : `mento live` (sans `-f`). Le moteur est celui
 de `TRANSCRIBE_ENGINE` : `local` et whisperx tournent sur le poste (modèle chargé une fois) ; avec
 `--engine voxtral`, l'audio va chez Mistral, même réserve de confidentialité qu'en
-transcription. Après `stop`, la transcription
-diarisée se lance comme d'habitude ; `live.txt` n'en tient pas lieu.
+transcription. Après `stop`, le direct devient `transcript.txt` (voir « Le transcript
+d'une réunion ») ; `mento refine` pour séparer les voix.
 
 Alexis le pilote d'ordinaire par l'icône du panneau (`mento tray`).
 N'arrête jamais un enregistrement en cours sans qu'il le demande.

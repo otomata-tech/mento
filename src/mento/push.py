@@ -73,28 +73,33 @@ def push(folder, token, base_url=DEFAULT_URL, with_audio=False, client=None, out
     client = client or httpx.Client(timeout=httpx.Timeout(30, read=600))
     auth = {"Authorization": f"Bearer {token}"}
     api = base_url.rstrip("/")
-
-    rec = check(client.put(f"{api}/recordings/by-ref/{folder.name}", headers=auth, json=body),
-                "recording").json()
-    rid = rec["id"]
-    check(client.put(f"{api}/recordings/{rid}/transcript", content=transcript.read_bytes(),
-                     headers={**auth, "Content-Type": "text/plain; charset=utf-8"}), "transcript")
-
-    if with_audio:
-        size = audio.stat().st_size
-        ticket = check(client.post(f"{api}/recordings/{rid}/audio/upload", headers=auth,
-                                   json={"size_bytes": size, "sha256": sha256(audio)}),
-                       "audio upload").json()
-        if ticket.get("already_present"):
-            out("Audio already stored")
-        else:
-            out(f"Uploading audio ({size / 1e6:.0f} MB)…")
-            # In memory: a signed S3 PUT needs a Content-Length, not a chunked body
-            check(client.request(ticket.get("method", "PUT"), ticket["upload_url"],
-                                 headers=ticket.get("headers") or {}, content=audio.read_bytes()),
-                  "audio transfer")
-            check(client.post(f"{api}/recordings/{rid}/audio/complete", headers=auth), "audio completion")
+    try:
+        rec = check(client.put(f"{api}/recordings/by-ref/{folder.name}", headers=auth, json=body),
+                    "recording").json()
+        rid = rec["id"]
+        check(client.put(f"{api}/recordings/{rid}/transcript", content=transcript.read_bytes(),
+                         headers={**auth, "Content-Type": "text/plain; charset=utf-8"}), "transcript")
+        if with_audio:
+            push_audio(client, api, auth, rid, audio, out)
+    except httpx.HTTPError as e:
+        raise PushError(f"mento.cc unreachable: {type(e).__name__}: {e}") from e
     return rid
+
+
+def push_audio(client, api, auth, rid, audio, out):
+    size = audio.stat().st_size
+    ticket = check(client.post(f"{api}/recordings/{rid}/audio/upload", headers=auth,
+                               json={"size_bytes": size, "sha256": sha256(audio)}),
+                   "audio upload").json()
+    if ticket.get("already_present"):
+        out("Audio already stored")
+        return
+    out(f"Uploading audio ({size / 1e6:.0f} MB)…")
+    # In memory: a signed S3 PUT needs a Content-Length, not a chunked body
+    check(client.request(ticket.get("method", "PUT"), ticket["upload_url"],
+                         headers=ticket.get("headers") or {}, content=audio.read_bytes()),
+          "audio transfer")
+    check(client.post(f"{api}/recordings/{rid}/audio/complete", headers=auth), "audio completion")
 
 
 class LivePush:
@@ -103,13 +108,15 @@ class LivePush:
     POST /recordings/{id}/live {lines: [{seq, text}], status} is idempotent by seq, and
     answers the context and the participants set on the recording's page, which the live
     transcription reads back before each piece. `participants` is None while the server
-    does not answer them (before mento.cc knew participants).
+    does not answer them (before mento.cc knew participants). Once the recording stopped,
+    push_transcript sends the transcript written from the live one.
     """
 
     def __init__(self, folder, token, base_url=DEFAULT_URL, client=None):
         if not token:
             raise PushError("LIVE_PUSH=1 but MENTO_API_TOKEN not set: run 'mento setup'")
         self.folder = Path(folder)
+        self.token, self.base_url = token, base_url
         self.auth = {"Authorization": f"Bearer {token}"}
         self.api = base_url.rstrip("/")
         self.client = client or httpx.Client(timeout=30)
@@ -147,3 +154,7 @@ class LivePush:
                                       headers=self.auth, json={"participants": list(names)}),
                       "live participants").json()
         self.participants = reply["participants"]
+
+    def push_transcript(self):
+        """Sends the recording's transcript.txt (no audio), as `mento push`; its id."""
+        return push(self.folder, self.token, self.base_url, client=self.client, out=lambda _: None)

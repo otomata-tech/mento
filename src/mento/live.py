@@ -34,17 +34,24 @@ the levels of the whole recording so far (see transcript.classify). Remote
 speakers are not told apart live — diarization labels change from one piece
 to the next — so they carry the name of the only remote participant, or a
 common label (transcript.REMOTE) when there are several or none; UNKNOWN while
-no remote side played. The diarized transcript.txt is still made after `stop`
-by `mento transcribe`.
+no remote side played.
+
+The live transcript is the recording's transcript: when the recording stops, the
+process waits for audio.mp3 (the recorder deletes the tracks once it is encoded),
+transcribes what it had not done yet from it, then writes live.txt as transcript.txt
+(the remote side named after the participants known at the end) with its settings in
+meta.json (`transcription.source` = "live"), and with LIVE_PUSH=1 sends it to mento.cc
+as `mento push` does. `mento stop` waits for that (wait_finished). `mento transcribe`
+(`mento refine`) makes the full transcription, diarized, which replaces it.
 
 The process keeps its progress in live.json (heartbeat, offset, last error),
-so `mento live` can tell it is alive and a new one resumes where it stopped.
-It quits when the recording stops: the last seconds are left to the final
-transcript.
+so `mento live` can tell it is alive and a new one resumes where it stopped;
+status running, then finishing after the stop, then done or failed.
 Usage: python -m mento.live <folder> [--engine E] [--model M] [--language L]
 """
 
 import argparse
+import datetime as dt
 import json
 import os
 import subprocess
@@ -58,10 +65,11 @@ from pathlib import Path
 import httpx
 import numpy as np
 
-from . import config, context, local_whisper, transcribe
+from . import config, context, local_whisper, media, transcribe
+from .library import set_meta
 from .recorder import SAMPLE_RATE
 from .session import Session
-from .transcript import classify, clean, fmt_stamp, label, remote_label
+from .transcript import REMOTE, classify, clean, fmt_stamp, label, remote_label
 
 FRAME = SAMPLE_RATE // 10  # 100 ms, the frame of transcript.classify
 # (min, max) length of a piece: it is sent once max seconds are pending, cut at the
@@ -75,6 +83,9 @@ RETRY_S = 15
 HEARTBEAT_TIMEOUT = 120  # longer than one Voxtral call
 REQUEST_TIMEOUT = 60
 ACTIVE = ("starting", "recording", "paused")
+ENCODE_TIMEOUT = 1800  # waiting for audio.mp3 after the stop (control.STOP_TIMEOUT)
+FINISH_TRIES = 3  # attempts at a piece after the stop, before giving up
+FINISH_TIMEOUT = 600  # how long `mento stop` waits for the live transcript to finish
 
 
 class LiveError(Exception):
@@ -118,8 +129,39 @@ def mark_starting(folder):
 
 def is_running(folder):
     st = read_state(folder)
-    return bool(st and st.get("status") in ("starting", "running")
+    return bool(st and st.get("status") in ("starting", "running", "finishing")
                 and time.time() - st["heartbeat"] < HEARTBEAT_TIMEOUT)
+
+
+def wait_finished(folder, timeout=FINISH_TIMEOUT, out=print):
+    """After the stop: waits for the live transcript to transcribe what it had left and write
+    transcript.txt; its final state. LiveError when it failed, died or is not done in time
+    (it then goes on, and writes transcript.txt when done)."""
+    deadline = time.time() + timeout
+    told = False
+    while True:
+        st = read_state(folder) or {}
+        status = st.get("status")
+        if status == "done":
+            if not st.get("transcript"):
+                raise LiveError("the live transcript ended without writing transcript.txt "
+                                "(started by an older mento?): run 'mento transcribe'")
+            return st
+        if status == "failed":
+            raise LiveError(f"live transcript failed: {st.get('error')} (see live.log): "
+                            "run 'mento transcribe'")
+        done = fmt_stamp(st.get("transcribed_s", 0))
+        if time.time() - st.get("heartbeat", 0) >= HEARTBEAT_TIMEOUT:
+            raise LiveError(f"the live transcript stopped at {done}, its process is gone "
+                            "(see live.log): run 'mento transcribe'")
+        if time.time() > deadline:
+            raise LiveError(f"the live transcript is not done after {int(timeout // 60)} min ({done} "
+                            "transcribed): it goes on and writes transcript.txt when done "
+                            "('mento live -f' follows it), or run 'mento transcribe'")
+        if not told:
+            out(f"Finishing the live transcript ({done} done)…")
+            told = True
+        time.sleep(POLL_S)
 
 
 def frame_levels(samples):
@@ -133,6 +175,15 @@ def cut_point(levels, min_s, max_s):
     """Frames to send: up to the quietest frame between min_s and max_s."""
     lo, hi = min_s * 10, min(len(levels), max_s * 10)
     return lo + int(np.argmin(levels[lo:hi])) + 1
+
+
+def decode_tail(audio, start, channels):
+    """Tracks of audio.mp3 from sample `start`, as the recorder wrote them (48 kHz, mic
+    first)."""
+    raw = media.ffmpeg("-ss", f"{start / SAMPLE_RATE:.6f}", "-i", str(audio), "-f", "s16le",
+                       "-ac", str(channels), "-ar", str(SAMPLE_RATE), "-", capture=True)
+    data = np.frombuffer(raw, "<i2")
+    return [data[c::channels] for c in range(channels)]
 
 
 def write_wav(path, tracks):
@@ -247,6 +298,7 @@ class Live:
         self.pushed_at = 0.0
         self.page_context = None  # last context seen on the recording's page
         self.page_participants = None  # last participants seen on the recording's page
+        self.result = {}  # at the end: the transcript written, its id on mento.cc
 
     def make_runner(self):
         if self.engine == "voxtral":
@@ -298,8 +350,12 @@ class Live:
         if pending < self.max_s * SAMPLE_RATE:
             return None
         window = self.read(paths, self.offset, self.offset + self.max_s * SAMPLE_RATE)
+        return paths, self.offset + self.piece_length(window)
+
+    def piece_length(self, window):
+        """Samples of the next piece in a window of max_s seconds: up to its quietest frame."""
         levels = np.maximum.reduce([frame_levels(t) for t in window])
-        return paths, self.offset + cut_point(list(levels), self.min_s, self.max_s) * FRAME
+        return cut_point(list(levels), self.min_s, self.max_s) * FRAME
 
     def read_context(self):
         """Vocabulary and remote label of the next piece: frozen MENTO.md, participants, then
@@ -310,11 +366,14 @@ class Live:
         return self.vocab
 
     def transcribe_piece(self, paths, end):
-        tracks = self.read(paths, self.offset, end)
+        self.transcribe_tracks(self.read(paths, self.offset, end), end)
+
+    def transcribe_tracks(self, tracks, end):
+        """Transcribes the tracks of a piece, from the offset to sample `end`."""
         mic_db = frame_levels(tracks[0])
         sys_db = frame_levels(tracks[1]) if len(tracks) > 1 else []
         lines, looped = [], False
-        if max(mic_db + sys_db) >= SILENT_DB:
+        if max(mic_db + sys_db, default=-120.0) >= SILENT_DB:
             with tempfile.TemporaryDirectory() as tmp:
                 piece = Path(tmp) / "piece.wav"
                 write_wav(piece, tracks)
@@ -398,8 +457,9 @@ class Live:
     def write_state(self, status):
         state = {"status": status, "pid": os.getpid(), "offset": self.offset,
                  "transcribed_s": round(self.offset / SAMPLE_RATE), "engine": self.engine,
-                 "model": self.model, "prompt": self.vocab, "participants": self.participants,
-                 "pushed": self.pushed}
+                 "model": self.model, "language": self.language or "", "prompt": self.vocab,
+                 "participants": self.participants, "pushed": self.pushed}
+        state.update(self.result)
         if self.error:
             state["error"] = self.error
         if self.push_error:
@@ -432,8 +492,81 @@ class Live:
                 self.error = f"{type(e).__name__}: {e}"
                 retry_at = time.time() + RETRY_S
                 traceback.print_exc()
+        self.finish()
+
+    # ── After the stop ───────────────────────────────────────────────────────
+
+    def finish(self):
+        """The recording stopped: transcribes the rest from audio.mp3, writes transcript.txt
+        and sends it to mento.cc."""
+        audio = self.wait_encoded()
+        dual = media.probe(audio)["comment"] == config.DUAL_TRACK_TAG
+        tail = decode_tail(audio, self.offset, 2 if dual else 1)
+        pos, failures = 0, 0
+        while pos < len(tail[0]):
+            self.write_state("finishing")
+            self.push()
+            window = [t[pos:pos + self.max_s * SAMPLE_RATE] for t in tail]
+            size = len(window[0])
+            if pos + size < len(tail[0]):  # more than one piece left: cut at a quiet instant
+                size = self.piece_length(window)
+            try:
+                self.transcribe_tracks([t[:size] for t in window], self.offset + size)
+                self.error = None
+            except Exception as e:  # noqa: BLE001 — retried a few times, then the live fails
+                failures += 1
+                if failures >= FINISH_TRIES:
+                    raise
+                self.error = f"{type(e).__name__}: {e}"
+                traceback.print_exc()
+                time.sleep(RETRY_S)
+                continue
+            failures = 0
+            pos += size
         self.push("done", force=True)
+        self.result = self.write_transcript(dual)
         self.write_state("done")
+
+    def wait_encoded(self):
+        """audio.mp3, once the recorder encoded it and deleted the tracks."""
+        audio = self.folder / "audio.mp3"
+        deadline = time.time() + ENCODE_TIMEOUT
+        while (self.folder / "mic.pcm").exists() or not audio.exists():
+            if time.time() > deadline:
+                raise LiveError(f"the recording was not encoded in {ENCODE_TIMEOUT // 60} min "
+                                "(no audio.mp3): run 'mento stop'")
+            self.write_state("finishing")
+            time.sleep(POLL_S)
+        return audio
+
+    def write_transcript(self, dual):
+        """live.txt as transcript.txt, unless one was made meanwhile ('mento transcribe');
+        then sent to mento.cc with LIVE_PUSH=1. What was done, for live.json."""
+        target = self.folder / "transcript.txt"
+        if target.exists():
+            return {"transcript": "kept"}
+        path = live_file(self.folder)
+        lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+        if not lines:
+            raise LiveError("the live transcript is empty: the audio may be silent")
+        self.read_context()
+        # The participants known at the end name the remote side of the earlier lines too
+        prefix = f"] {REMOTE}: "
+        lines = [line.replace(prefix, f"] {self.remote}: ", 1) for line in lines]
+        target.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        set_meta(self.folder, {"transcription": {
+            "transcribed_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+            "source": "live", "engine": self.engine, "model": self.model,
+            "language": self.language or "", "speakers": "", "prompt": self.vocab,
+            "dual_track": dual, "participants": self.participants,
+        }})
+        result = {"transcript": "written"}
+        if self.pusher is not None:
+            try:
+                result["sent"] = self.pusher.push_transcript()
+            except Exception as e:  # noqa: BLE001 — reported by `mento stop`; `mento push` retries
+                result["send_error"] = f"{e}"
+        return result
 
 
 def main():

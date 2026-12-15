@@ -125,3 +125,26 @@ def test_live_push_follows_the_contract(folder):
 def test_live_push_needs_a_token(folder):
     with pytest.raises(PushError, match="MENTO_API_TOKEN"):
         LivePush(folder, "")
+
+
+def test_push_reports_an_unreachable_server(folder):
+    def handler(request):
+        raise httpx.ConnectError("connection refused")
+
+    with pytest.raises(PushError, match="mento.cc unreachable: ConnectError"):
+        push(folder, "t", client=httpx.Client(transport=httpx.MockTransport(handler)))
+
+
+def test_live_push_sends_the_transcript_without_audio(folder):
+    calls = []
+
+    def handler(request):
+        calls.append((request.method, request.url.path, request.read()))
+        return httpx.Response(200, json={"id": "rec_1"})
+
+    lp = LivePush(folder, "mento_pat_x", client=httpx.Client(transport=httpx.MockTransport(handler)))
+    assert lp.push_transcript() == "rec_1"
+    assert [(m, p) for m, p, _ in calls] == [
+        ("PUT", "/api/v1/recordings/by-ref/20261118_point_client_onboarding"),
+        ("PUT", "/api/v1/recordings/rec_1/transcript")]
+    assert calls[1][2] == (folder / "transcript.txt").read_bytes()

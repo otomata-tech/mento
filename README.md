@@ -1,14 +1,13 @@
 # mento
 
-Record meetings and transcribe them with speaker diarization, on Linux, macOS and
-Windows — from the terminal, a panel icon, or a Claude Code session that knows the
-meeting's context.
+Record meetings and transcribe them live, on Linux, macOS and Windows — from the
+terminal, a panel icon, or a Claude Code session that knows the meeting's context.
 
 ```bash
-mento start --with "Camille Roux"   # mic on the left channel, system audio on the right
+mento start --with "Camille Roux" --prompt "Acme, DSN"   # mic left, system audio right
 mento pause / resume
-mento stop
-mento transcribe last --prompt "Acme, DSN, Marie Dupont" --speakers 3
+mento stop      # the live transcript becomes transcript.txt
+mento refine last --speakers 3   # full transcription, voices told apart
 mento search "budget" -C 2
 ```
 
@@ -88,8 +87,8 @@ into the next one (`condition_on_previous_text` off), and faster-whisper never d
 same 10 tokens twice in a window (`no_repeat_ngram_size`; mlx-whisper has no such option).
 
 **Live transcript**, with every recording (`LIVE=1`, the default; `mento start --no-live`
-to skip it): a process follows the tracks and transcribes a piece every ~3-6 s, cut at a
-pause; `live.txt` grows in the recording folder (`mento live -f` follows it). Same engines:
+to skip it), and the recording's transcript once it stops: a process follows the tracks
+and transcribes a piece every ~3-6 s, cut at a pause; `live.txt` grows in the recording folder (`mento live -f` follows it). Same engines:
 `local` keeps its model loaded for the whole meeting and transcribes a piece every
 ~10-20 s; `whisperx` keeps a faster-whisper model (`LIVE_MODEL`, large-v3-turbo) loaded
 on the GPU (the one shipped with the WhisperX tool), a piece every ~3-6 s; both give the
@@ -98,8 +97,24 @@ the machine. `voxtral`
 sends pieces of ~10-20 s to Mistral. The context is read again before each piece (see below). With `LIVE_PUSH=1`, the
 lines also go to the recording's page on [mento.cc](https://mento.cc), where the context can
 be changed too, and the participants. Live lines tell `LOCAL_SPEAKER` from the remote side
-only (its participant's name, or `Interlocuteurs`); the diarized `transcript.txt` is still
-made after `stop`.
+only (its participant's name, or `Interlocuteurs`).
+
+**At `stop`**, the live transcription goes on with what it had not transcribed yet (read
+back from `audio.mp3`), then `live.txt` is written as `transcript.txt` — the same
+`[mm:ss] SPEAKER: text` lines, the remote side named after the participants known at the
+end — and `meta.json` says so (`transcription.source`: `live`, with its engine, model and
+participants). `mento stop` waits for it, 10 minutes at most, and says so when the live
+transcript failed or is not done. With `LIVE_PUSH=1`, the transcript is sent to mento.cc
+right away (as `mento push`, without the audio): the meeting is complete online with no
+other step; a failed send is reported, the local transcript stays, `mento push` retries.
+
+The live transcript is only as good as the context it gets while it runs: give the
+mission's vocabulary and participants at start (`--prompt`, `--with`, a local `MENTO.md`).
+
+**Refine**: `mento refine` (or `mento transcribe`, or *Refine transcript* in the panel
+icon, on the last recording) transcribes the whole audio again, with diarization
+(WhisperX, Voxtral), and replaces the live transcript (`transcription.source`: `audio`);
+sent to mento.cc too with `LIVE_PUSH=1`. Worth it when who said what matters.
 
 ## Context
 
@@ -145,12 +160,12 @@ Every read command takes `--json`; every command takes `--help`.
 
 | Command | Description |
 |---------|-------------|
-| `start [--no-live] [--with NAME]` / `pause` / `resume` / `stop [--trim]` | Record in the background (pauses excluded) |
+| `start [--no-live] [--with NAME] [--prompt TEXT]` / `pause` / `resume` / `stop [--trim]` | Record in the background (pauses excluded); `stop` writes the live transcript as `transcript.txt` |
 | `live [-f]` | Live transcript of the recording in progress (`--engine`, `--model`, `--prompt`, `--with`, `--language`) |
 | `context [TEXT]` | Inject the context of the meeting in progress; without text, show its vocabulary and participants |
 | `status [--json]` | State and duration |
-| `tray` | Panel icon: start, pause, stop, recent recordings |
-| `transcribe [rec\|file]` | `--engine`, `--prompt`, `--with NAME`, `--speakers N\|MIN-MAX`, `--language`, `--model` |
+| `tray` | Panel icon: start, pause, stop, refine, recent recordings |
+| `refine [rec\|file]` (`transcribe`) | `--engine`, `--prompt`, `--with NAME`, `--speakers N\|MIN-MAX`, `--language`, `--model` |
 | `list [--since D] [--limit N]` | All recordings, newest first |
 | `show [rec]` | Duration, transcription settings, talk time per speaker |
 | `cat [rec] [--speaker S] [--from T] [--to T]` | Print a transcript |
@@ -167,7 +182,7 @@ Every read command takes `--json`; every command takes `--help`.
 ~/Recordings/
 └── 20261118_point_client/
     ├── audio.mp3          # stereo: mic left, system audio right
-    ├── transcript.txt     # [mm:ss] SPEAKER: text
+    ├── transcript.txt     # [mm:ss] SPEAKER: text (the live one, or refined)
     ├── live.txt           # live transcript, if any (LOCAL_SPEAKER / remote side)
     └── meta.json          # start, duration, participants, transcription settings
 ```
@@ -175,8 +190,8 @@ Every read command takes `--json`; every command takes `--help`.
 ## Claude Code plugin
 
 The repo is a Claude Code plugin (and its own marketplace) shipping the
-`mento` skill: a session finds the meeting, transcribes it with the mission's
-vocabulary and participant count, names the speakers, then writes the minutes where
+`mento` skill: a session starts the meeting with the mission's vocabulary and
+participants, refines its transcript when who said what matters, names the speakers, then writes the minutes where
 the project lives. `mento install` enables it in every Claude Code config
 dir; by hand:
 
