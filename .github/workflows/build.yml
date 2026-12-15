@@ -1,7 +1,9 @@
 name: Build
 
 # Windows installer and macOS app, unsigned (macOS: ad hoc signature), kept as
-# artifacts of the run. No GitHub Release: publishing one is a separate decision.
+# artifacts of the run. A tag vX.Y.Z (the version of pyproject.toml) also publishes
+# them as a GitHub Release with generated notes; any other run (pull request, manual)
+# stops at a dry run of that release.
 on:
   workflow_dispatch:
   push:
@@ -29,7 +31,14 @@ jobs:
         with:
           python-version: ${{ env.PYTHON }}
       - name: Version
-        run: echo "VERSION=$(uv run --no-project python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")" >> "$GITHUB_ENV"
+        run: |
+          VERSION=$(uv run --no-project python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          # A release tag names the version it builds
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $VERSION of pyproject.toml"
+            exit 1
+          fi
       - run: uv sync --locked --no-dev
       - run: uv pip install "pyinstaller>=6.11"
       - name: PyInstaller
@@ -79,7 +88,14 @@ jobs:
         with:
           python-version: ${{ env.PYTHON }}
       - name: Version
-        run: echo "VERSION=$(uv run --no-project python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")" >> "$GITHUB_ENV"
+        run: |
+          VERSION=$(uv run --no-project python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          # A release tag names the version it builds
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $VERSION of pyproject.toml"
+            exit 1
+          fi
       - run: uv sync --locked --no-dev
       - run: uv pip install "pyinstaller>=6.11"
       - name: PyInstaller
@@ -116,3 +132,52 @@ jobs:
           name: mento-${{ env.VERSION }}-macos-arm64
           path: dist/Mento-${{ env.VERSION }}-macos-arm64.dmg
           if-no-files-found: error
+
+  release:
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # gh release create, on a tag only
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PUBLISH: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: mento-*
+          merge-multiple: true
+      - name: Installers
+        run: |
+          set -x
+          VERSION=${GITHUB_REF_NAME#v}
+          if [ "$PUBLISH" != true ]; then
+            VERSION=$(ls dist/Mento-*-windows-x64-setup.exe | sed -E 's/.*Mento-(.*)-windows-x64-setup\.exe/\1/')
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          ls -l dist
+          test -f "dist/Mento-$VERSION-windows-x64-setup.exe"
+          test -f "dist/Mento-$VERSION-macos-arm64.dmg"
+          sha256sum dist/* | sed 's|dist/||' > SHA256SUMS
+          mv SHA256SUMS dist/
+          cat dist/SHA256SUMS
+      - name: Release notes header
+        run: |
+          cat > notes.md <<'EOF'
+          Installers for Windows (x64) and macOS (Apple Silicon), not signed:
+          on Windows, SmartScreen warns about an unknown publisher (*More info*, then *Run anyway*);
+          on macOS, right-click Mento.app, *Open*, then *Open* again (or *System Settings → Privacy & Security → Open Anyway*).
+          Linux and developers: `uv tool install git+https://github.com/otomata-tech/mento`.
+          See the [README](https://github.com/otomata-tech/mento#install).
+          EOF
+          cat notes.md
+      - name: GitHub Release
+        run: |
+          set -- "v$VERSION" dist/* --repo "$GITHUB_REPOSITORY" --title "mento $VERSION" \
+            --notes-file notes.md --generate-notes --verify-tag
+          if [ "$PUBLISH" = true ]; then
+            gh release create "$@"
+          else
+            echo "Dry run, nothing published. On the tag v$VERSION this step would run:"
+            echo "gh release create $*"
+          fi
