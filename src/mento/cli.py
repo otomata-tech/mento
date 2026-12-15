@@ -297,6 +297,30 @@ def cmd_push(cfg, session, args):
     print(f"✓ Pushed to mento.cc: recording {rid}")
 
 
+def cmd_pull(cfg, session, args):
+    """Transcribes here the meetings recorded in the browser for this computer."""
+    from .pull import Puller
+    if args.auto and not cfg.get("MENTO_API_TOKEN"):
+        return 0  # the panel icon, without mento.cc: nothing to do
+    status = session.status()
+    if status not in ("idle", "interrupted", "failed"):
+        if args.auto:
+            return 0
+        raise control.ControlError(f"a recording is in progress ({status}): run 'mento pull' after 'mento stop'")
+    report = Puller(cfg, out=(lambda _: None) if args.auto else print).run()
+    if report["later"] and not args.auto:
+        print(f"{report['later']} more: audio still being prepared on mento.cc, or taken by another computer")
+    if not (report["done"] or report["failed"] or args.auto):
+        print("No web recording waiting for this computer")
+    if report["done"]:
+        print("✓ Transcribed here and sent to mento.cc: " + ", ".join(title for title, _ in report["done"]))
+    if report["failed"]:
+        print("✗ Not transcribed: " + "; ".join(f"{title}: {error}" for title, error in report["failed"]),
+              file=sys.stderr)
+        return 1
+    return 0
+
+
 # ── Setup & install ──────────────────────────────────────────────────────────
 
 def cmd_engine(cfg, session, args):
@@ -489,6 +513,20 @@ def build_parser():
             "and the mp3 with --with-audio. Summaries are written by the agent (MCP or oto).")
     rec_arg(p)
     p.add_argument("--with-audio", action="store_true", help="include audio.mp3")
+
+    p = add("pull", cmd_pull, "transcribe here the meetings recorded in the browser",
+            "Take the meetings recorded on app.mento.cc/enregistrer with 'Sur mon poste' (the\n"
+            "account's MENTO_API_TOKEN), one at a time: claimed for this computer (renewed while it\n"
+            "works, given back if it stops), audio downloaded into a library folder named after the\n"
+            "recording (meta.json: source web, mento_id, title, participants; the context typed on\n"
+            "the page as the injected context), transcribed by the configured engine with that\n"
+            "context and those participants, and the transcript sent back: the page shows it. A\n"
+            "failed transcription shows on the page, which can hand it to Mistral. Not during a\n"
+            "recording. The panel icon runs it every 5 minutes when idle (--auto).",
+            epilog="Example:\n  mento pull")
+    p.add_argument("--auto", action="store_true",
+                   help="for the panel icon: silent when there is nothing to do, no token or a recording "
+                        "in progress")
 
     p = add("engine", cmd_engine, "show or set the transcription engine",
             "Show or set the engine of the live and final transcripts (TRANSCRIBE_ENGINE):\n"

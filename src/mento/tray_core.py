@@ -24,6 +24,9 @@ NO_MISTRAL = "Mistral — set MISTRAL_API_KEY with 'mento setup'"
 ENGINE_TTL = 30  # seconds between two reads of the engine setting
 # The full transcription of the last recording, diarized: it replaces the live transcript
 REFINE, REFINING = "Refine transcript", "Refining transcript…"
+# Meetings recorded in the browser for this computer (`mento pull --auto`): fetched every
+# PULL_EVERY seconds while idle, the first time PULL_FIRST seconds after the icon starts
+PULL_EVERY, PULL_FIRST = 300, 60
 
 
 def fmt(seconds):
@@ -40,6 +43,8 @@ class Model:
         self.engine = {"engine": "local", "mistral": False}
         self.engine_at = None
         self.refining = False
+        self.pulling = False
+        self.pull_at = time.monotonic() + PULL_FIRST
 
     def call(self, *args):
         return subprocess.run([*self.cli, *args], capture_output=True, text=True,
@@ -109,6 +114,29 @@ class Model:
             return self.run("refine", "last")
         finally:
             self.refining = False
+
+    # ── Web recordings ───────────────────────────────────────────────────────
+
+    def pull_due(self):
+        """True once it is time to fetch the web recordings: idle (no recording, nothing being
+        refined, no fetch running) and PULL_EVERY seconds since the last one. The fetch is then
+        marked as running, so the next ticks wait for it: call pull() next."""
+        if self.status != "idle" or self.pulling or self.refining or time.monotonic() < self.pull_at:
+            return False
+        self.pulling = True
+        return True
+
+    def pull(self):
+        """`mento pull --auto`, minutes long when there is something to transcribe: (ok,
+        message), message None when there was nothing to do (no token, nothing waiting)."""
+        self.pulling = True
+        try:
+            res = self.call("pull", "--auto")
+        finally:
+            self.pulling = False
+            self.pull_at = time.monotonic() + PULL_EVERY
+        lines = (res.stdout if res.returncode == 0 else res.stderr or res.stdout).strip().splitlines()
+        return res.returncode == 0, (lines[-1] if lines else None)
 
     # ── Transcription engine ─────────────────────────────────────────────────
 
