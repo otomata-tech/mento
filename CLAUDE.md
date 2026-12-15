@@ -54,6 +54,11 @@ commande : il amène PyTorch et impose sa version de Python.
 - `tray.py` : Linux → `tray_appindicator.py` sous le Python système (PyGObject) ;
   Windows/macOS → pystray. Les deux passent par `tray_core.py` et le CLI.
 - `install.py` : intégration bureau par OS, plugin Claude par compte (`CLAUDE_CONFIG_DIR`).
+- `packaging/` : builds Windows et macOS par PyInstaller (`mento.spec`, un dossier, deux
+  programmes : `mento` console et `mento-tray` sans console ; `Mento.app` sur Mac) et Inno
+  Setup (`windows/mento.iss`) ; workflow `build.yml` (artefacts de l'exécution, pas de
+  release). Gelé, `sys.executable` est `mento` : `entry_cli.py` reçoit les
+  `-m mento.recorder` / `-m mento.live` de `control.spawn_detached`.
 
 ## Pièges
 
