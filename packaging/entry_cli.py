@@ -6,6 +6,7 @@ this program, so those calls land here and run the module's main().
 """
 
 import importlib
+import multiprocessing
 import sys
 
 BACKGROUND = ("mento.recorder", "mento.live")
@@ -24,4 +25,7 @@ def run():
 
 
 if __name__ == "__main__":
+    # Libraries (huggingface_hub, tqdm) start multiprocessing helpers, which a frozen
+    # program receives as `-c "from multiprocessing… import main"`
+    multiprocessing.freeze_support()
     sys.exit(run())

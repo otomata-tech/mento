@@ -49,7 +49,7 @@ def install_desktop(out):
             path.write_text(entry + ("X-GNOME-Autostart-enabled=true\n" if path == autostart else ""))
         out(f"✓ App menu entry and login item ({autostart})")
     elif sys.platform == "win32":
-        icon = HERE / "icons" / "mento.png"
+        icon = HERE / "icons" / "mento.ico"
         for folder in ("Startup", "."):
             link = windows_programs() / folder / "Mento.lnk"
             ps = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:LINK);"

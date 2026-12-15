@@ -59,6 +59,10 @@ commande : il amène PyTorch et impose sa version de Python.
   Setup (`windows/mento.iss`) ; workflow `build.yml` (artefacts de l'exécution, pas de
   release). Gelé, `sys.executable` est `mento` : `entry_cli.py` reçoit les
   `-m mento.recorder` / `-m mento.live` de `control.spawn_detached`.
+- `icons/` : copies du logo choisi le 15/12/2026 (studio, `brand/logos/mento/`) : états de
+  la barre en SVG (AppIndicator, par nom), PNG et `@2x.png` (pystray) ; `mento.svg` (entrée
+  de menu Linux), `mento.ico` (raccourcis Windows, exe, installateur) ;
+  `packaging/macos/mento.icns` (Mento.app).
 
 ## Pièges
 

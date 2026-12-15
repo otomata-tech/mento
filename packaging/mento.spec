@@ -14,7 +14,7 @@ ROOT = Path(SPECPATH).parent
 SRC = ROOT / "src" / "mento"
 MAC = sys.platform == "darwin"
 VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
-ICON = str(SRC / "icons" / "mento.png")  # converted to .ico / .icns by Pillow
+ICON = str(ROOT / "packaging" / "macos" / "mento.icns") if MAC else str(SRC / "icons" / "mento.ico")
 
 datas = [
     (str(SRC / "icons"), "mento/icons"),
@@ -78,6 +78,7 @@ if MAC:
             "CFBundleShortVersionString": VERSION,
             "CFBundleVersion": VERSION,
             "LSUIElement": True,  # a menu bar icon, no Dock icon
+            "LSBackgroundOnly": False,  # PyInstaller sets it for a windowless program
             "LSMinimumSystemVersion": "14.0",  # MLX wheels
             "NSMicrophoneUsageDescription":
                 "Mento records your meetings: your voice from the microphone, and the other "

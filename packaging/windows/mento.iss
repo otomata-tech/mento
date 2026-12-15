@@ -26,6 +26,7 @@ OutputDir=..\..\dist
 OutputBaseFilename=Mento-{#AppVersion}-windows-x64-setup
 Compression=lzma2/max
 SolidCompression=yes
+SetupIconFile=..\..\src\mento\icons\mento.ico
 UninstallDisplayIcon={app}\mento-tray.exe
 UninstallDisplayName=Mento
 CloseApplications=force

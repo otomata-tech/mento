@@ -41,7 +41,7 @@ jobs:
           dist/mento/mento.exe --help
           dist/mento/mento.exe engine --json
           test -f dist/mento/mento-tray.exe
-      - name: Smoke test — local transcription
+      - name: Spoken sample (Windows voice)
         shell: pwsh
         run: |
           Add-Type -AssemblyName System.Speech
@@ -49,11 +49,13 @@ jobs:
           $voice.SetOutputToWaveFile("$PWD\speech.wav")
           $voice.Speak("Hello, this is a test of the meeting recorder.")
           $voice.Dispose()
-          $env:LOCAL_MODEL = $env:SMOKE_MODEL
-          dist\mento\mento.exe transcribe speech.wav --engine local --language en
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          Get-Content speech_transcript.txt
-          if (-not (Select-String -Path speech_transcript.txt -Pattern "test" -Quiet)) { exit 1 }
+      - name: Smoke test — local transcription
+        run: |
+          set -o pipefail
+          LOCAL_MODEL=$SMOKE_MODEL dist/mento/mento.exe transcribe speech.wav --engine local --language en 2>&1 | tee transcribe.log
+          cat speech_transcript.txt
+          grep -qi test speech_transcript.txt
+          ! grep -q "invalid choice" transcribe.log  # a helper process the frozen program refused
       - name: Installer (Inno Setup)
         run: |
           choco install innosetup -y --no-progress
@@ -97,10 +99,12 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' dist/Mento.app/Contents/Info.plist)" = mento-tray
       - name: Smoke test — local transcription (MLX)
         run: |
+          set -o pipefail
           say -o speech.aiff "Hello, this is a test of the meeting recorder."
-          LOCAL_MODEL=$SMOKE_MODEL dist/Mento.app/Contents/MacOS/mento transcribe speech.aiff --engine local --language en
+          LOCAL_MODEL=$SMOKE_MODEL dist/Mento.app/Contents/MacOS/mento transcribe speech.aiff --engine local --language en 2>&1 | tee transcribe.log
           cat speech_transcript.txt
           grep -qi test speech_transcript.txt
+          ! grep -q "invalid choice" transcribe.log  # a helper process the frozen program refused
       - name: Disk image
         run: |
           mkdir dmg

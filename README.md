@@ -49,7 +49,8 @@ ffmpeg and the local transcription engine; the Whisper model is downloaded on fi
   `sudo ln -s /Applications/Mento.app/Contents/MacOS/mento /usr/local/bin/mento`, then
   `mento install` to start the icon at login.
   System audio still needs BlackHole (above); native capture (ScreenCaptureKit, a Swift
-  helper) is the next step.
+  helper) is the next step, and so are monochrome *template* menu bar icons (pystray shows
+  the colour ones).
 
 ## Transcription
 
