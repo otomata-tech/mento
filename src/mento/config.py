@@ -20,7 +20,8 @@ DUAL_TRACK_TAG = "audio-recorder:L=mic,R=system"
 KEYS = {
     "RECORDINGS_DIR": "Recordings directory",
     "LOCAL_SPEAKER": "Your name in transcripts",
-    "TRANSCRIBE_ENGINE": "Transcription engine (whisperx/voxtral)",
+    "TRANSCRIBE_ENGINE": "Transcription engine (local/whisperx/voxtral, empty = whisperx with "
+                         "an NVIDIA GPU, else local)",
     "WHISPER_MODEL": "Whisper model (large-v3, medium, small…)",
     "WHISPER_LANGUAGE": "Transcription language, empty = auto (fr/en/…)",
     "HF_TOKEN": "HuggingFace token (WhisperX diarization)",
@@ -30,17 +31,17 @@ KEYS = {
 SECRET_KEYS = {"HF_TOKEN", "MISTRAL_API_KEY", "MENTO_API_TOKEN"}
 # Tuning knobs read from the environment or the file, not asked by setup
 EXTRA_KEYS = {"WHISPER_DEVICE", "WHISPER_BATCH_SIZE", "WHISPER_COMPUTE_TYPE", "VOXTRAL_MODEL",
-              "MENTO_API_URL", "LIVE", "LIVE_MODEL", "LIVE_PUSH"}
+              "LOCAL_MODEL", "MENTO_API_URL", "LIVE", "LIVE_MODEL", "LIVE_PUSH"}
 
 DEFAULTS = {
     "RECORDINGS_DIR": str(Path.home() / "Recordings"),
     "LOCAL_SPEAKER": "ME",
-    "TRANSCRIBE_ENGINE": "whisperx",
     "WHISPER_MODEL": "large-v3",
     "WHISPER_DEVICE": "cuda",
     "WHISPER_BATCH_SIZE": "4",
     "WHISPER_COMPUTE_TYPE": "int8",
     "VOXTRAL_MODEL": "voxtral-mini-latest",
+    "LOCAL_MODEL": "large-v3-turbo",  # local engine, final and live transcripts
     "LIVE": "1",  # live transcript with every recording; 0 = only with --live or 'mento live'
     "LIVE_MODEL": "large-v3-turbo",  # whisperx live: 2x faster than large-v3 on short pieces
     "LIVE_PUSH": "0",  # 1 = the live transcript is also sent to mento.cc
@@ -113,14 +114,25 @@ class Config:
         return path
 
     def save(self):
-        path = config_file()
-        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        stored = {k: v for k, v in self.values.items() if v and DEFAULTS.get(k) != v}
-        # Created private (0600) then swapped in: the tokens are never readable by others
-        tmp = path.with_suffix(".tmp")
-        tmp.unlink(missing_ok=True)
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(dump(stored))
-        os.replace(tmp, path)
-        return path
+        return write({k: v for k, v in self.values.items() if v and DEFAULTS.get(k) != v})
+
+
+def write(values):
+    path = config_file()
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Created private (0600) then swapped in: the tokens are never readable by others
+    tmp = path.with_suffix(".tmp")
+    tmp.unlink(missing_ok=True)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(dump(values))
+    os.replace(tmp, path)
+    return path
+
+
+def store(key, value):
+    """Sets one key in the file (empty = removed), leaving the environment's values out."""
+    path = config_file()
+    values = parse(path.read_text(encoding="utf-8")) if path.exists() else {}
+    values[key] = value
+    return write(values)

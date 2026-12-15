@@ -7,6 +7,7 @@ Python running tray_appindicator.py, outside the package's environment.
 import json
 import subprocess
 import sys
+import time
 
 RECENT = 5
 LABELS = {"idle": "Idle", "starting": "Starting…", "recording": "Recording", "paused": "Paused",
@@ -16,6 +17,11 @@ ICONS = {"idle": "idle", "starting": "recording", "recording": "recording", "pau
          "stopping": "paused", "interrupted": "interrupted", "failed": "interrupted",
          "error": "interrupted"}
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW
+# Transcription choices of the menu: "here" is the engine mento picks on this computer
+# (TRANSCRIBE_ENGINE cleared: whisperx with an NVIDIA GPU, else local)
+TRANSCRIPTION = (("here", "On this computer"), ("voxtral", "Mistral (audio sent to Mistral)"))
+NO_MISTRAL = "Mistral — set MISTRAL_API_KEY with 'mento setup'"
+ENGINE_TTL = 30  # seconds between two reads of the engine setting
 
 
 def fmt(seconds):
@@ -29,6 +35,8 @@ class Model:
         self.cli = list(cli)
         self.state = {"state": "idle"}
         self.last_warning = None
+        self.engine = {"engine": "local", "mistral": False}
+        self.engine_at = None
 
     def call(self, *args):
         return subprocess.run([*self.cli, *args], capture_output=True, text=True,
@@ -75,11 +83,42 @@ class Model:
         return {"start": st == "idle", "pause": st == "recording", "resume": st == "paused",
                 "stop": st in ("recording", "paused", "interrupted", "failed")}[action]
 
-    def run(self, action):
+    def run(self, *args):
         """(ok, message) of a CLI action."""
-        res = self.call(action)
+        res = self.call(*args)
         msg = (res.stderr or res.stdout).strip().splitlines()
-        return res.returncode == 0, (msg[-1] if msg else action)
+        return res.returncode == 0, (msg[-1] if msg else args[0])
+
+    # ── Transcription engine ─────────────────────────────────────────────────
+
+    def refresh_engine(self, force=False):
+        """`mento engine --json`, read again every ENGINE_TTL seconds."""
+        if force or self.engine_at is None or time.monotonic() - self.engine_at > ENGINE_TTL:
+            res = self.call("engine", "--json")
+            if res.returncode == 0:
+                self.engine = json.loads(res.stdout)
+            self.engine_at = time.monotonic()
+        return self.engine
+
+    def transcription(self):
+        """The checked choice of TRANSCRIPTION."""
+        return "voxtral" if self.engine["engine"] == "voxtral" else "here"
+
+    def transcription_label(self, choice):
+        if choice == "voxtral" and not self.engine["mistral"]:
+            return NO_MISTRAL
+        return dict(TRANSCRIPTION)[choice]
+
+    def can_choose(self, choice):
+        return choice == "here" or self.engine["mistral"]
+
+    def set_transcription(self, choice):
+        """(ok, message); nothing is written when the choice is already the current one."""
+        if choice == self.transcription():
+            return True, ""
+        ok, msg = self.run("engine", "auto" if choice == "here" else choice)
+        self.refresh_engine(force=True)
+        return ok, msg
 
     def recent(self):
         res = self.call("list", "--json", "--limit", str(RECENT))

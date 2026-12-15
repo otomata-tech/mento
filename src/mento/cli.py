@@ -2,12 +2,13 @@
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-from . import __version__, context, control, library
+from . import __version__, config, context, control, library
 from .config import KEYS, SECRET_KEYS, Config, state_dir
 from .context import ContextError
 from .devices import DeviceError
@@ -15,7 +16,7 @@ from .live import LiveError, check_ready, engine_and_model
 from .media import MediaError
 from .push import PushError
 from .session import Session
-from .transcribe import ENGINES, TranscribeError
+from .transcribe import ENGINES, TranscribeError, resolve_engine
 from .trim import TrimError
 
 REC_HELP = "recording: id (folder name), a unique prefix or part of it, or 'last' (default)"
@@ -222,7 +223,6 @@ def cmd_open(cfg, session, args):
 
 def open_path(path):
     if sys.platform == "win32":
-        import os
         os.startfile(path)  # noqa: S606
     else:
         subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(path)])
@@ -237,6 +237,23 @@ def cmd_push(cfg, session, args):
 
 
 # ── Setup & install ──────────────────────────────────────────────────────────
+
+def cmd_engine(cfg, session, args):
+    """Shows or sets the transcription engine (TRANSCRIBE_ENGINE)."""
+    if args.name:
+        if args.name == "voxtral" and not cfg.get("MISTRAL_API_KEY"):
+            raise TranscribeError("MISTRAL_API_KEY not set: run 'mento setup' first")
+        config.store("TRANSCRIBE_ENGINE", "" if args.name == "auto" else args.name)
+        cfg = Config.load()
+    data = {"engine": resolve_engine(cfg), "setting": cfg.get("TRANSCRIBE_ENGINE") or "auto",
+            "mistral": bool(cfg.get("MISTRAL_API_KEY"))}
+    if args.json:
+        print(json.dumps(data))
+        return
+    print(f"{data['engine']} (TRANSCRIBE_ENGINE: {data['setting']})")
+    if args.name and os.environ.get("TRANSCRIBE_ENGINE"):
+        print("! TRANSCRIBE_ENGINE is set in the environment, which overrides the config file")
+
 
 def cmd_setup(cfg, session, args):
     print("mento setup — Enter keeps the current value\n")
@@ -287,7 +304,7 @@ def build_parser():
 
     def engine_args(p, prefix=""):
         p.add_argument("--engine", choices=ENGINES, help=f"{prefix}engine (default: TRANSCRIBE_ENGINE)")
-        p.add_argument("--model", help=f"{prefix}model (default: WHISPER_MODEL or VOXTRAL_MODEL)")
+        p.add_argument("--model", help=f"{prefix}model (default: LOCAL_MODEL, LIVE_MODEL or VOXTRAL_MODEL)")
         p.add_argument("--prompt", help="context injected into the meeting (as 'mento context'), "
                                         "after the MENTO.md files")
         p.add_argument("--language", help=f"{prefix}language (default: WHISPER_LANGUAGE)")
@@ -306,8 +323,9 @@ def build_parser():
     p.add_argument("--json", action="store_true", help='{"state", "id", "path", "elapsed_s", "warning"}')
     p = add("live", cmd_live, "live transcript of the recording in progress",
             "Transcribe the recording in progress as it goes, into live.txt in its folder:\n"
-            "LOCAL_SPEAKER told apart from OTHERS by the mic track. whisperx: LIVE_MODEL loaded\n"
-            "once, on this machine, a piece every ~3-6 s; voxtral: the Mistral API, ~10-20 s.\n"
+            "LOCAL_SPEAKER told apart from OTHERS by the mic track. local: LOCAL_MODEL loaded\n"
+            "once in this process, a piece every ~10-20 s; whisperx: LIVE_MODEL on the GPU,\n"
+            "~3-6 s; voxtral: the Mistral API, ~10-20 s. Nothing leaves the machine but with voxtral.\n"
             "Starts with every recording (LIVE=1); otherwise starts it, then prints live.txt.\n"
             "Remote speakers are diarized only by 'mento transcribe' after 'stop'.",
             epilog="Example:\n  mento live -f --prompt \"Acme, DSN\" --language fr")
@@ -327,15 +345,18 @@ def build_parser():
     p = add("transcribe", cmd_transcribe, "transcribe a recording or a media file",
             "Transcribe with speaker diarization into transcript.txt ([mm:ss] SPEAKER: text).\n"
             "Dual-track recordings pin LOCAL_SPEAKER to the mic. Settings are kept in meta.json.\n"
-            "WhisperX runs locally (minutes of GPU: run it in background); Voxtral uses the Mistral API.",
+            "local runs Whisper here, no diarization (the mic track still pins LOCAL_SPEAKER,\n"
+            "the others are OTHERS); WhisperX runs locally with diarization (minutes of GPU:\n"
+            "run it in background); Voxtral uses the Mistral API (the audio leaves the machine).",
             epilog="Example:\n  mento transcribe last --prompt \"Acme, DSN, Marie Dupont\" --speakers 3")
     p.add_argument("rec", nargs="?", help=f"{REC_HELP}, or a media file path")
-    p.add_argument("--engine", choices=ENGINES, help="default: TRANSCRIBE_ENGINE (whisperx)")
+    p.add_argument("--engine", choices=ENGINES,
+                   help="default: TRANSCRIBE_ENGINE, else whisperx with an NVIDIA GPU, else local")
     p.add_argument("--prompt", help="vocabulary (names, products, acronyms), after the recording's MENTO.md "
                                     "and injected context; 30-50 terms in all")
     p.add_argument("--speakers", help="participants, local speaker included: N or MIN-MAX (WhisperX)")
     p.add_argument("--language", help="force the language (default: WHISPER_LANGUAGE)")
-    p.add_argument("--model", help="model (default: WHISPER_MODEL or VOXTRAL_MODEL)")
+    p.add_argument("--model", help="model (default: LOCAL_MODEL, WHISPER_MODEL or VOXTRAL_MODEL)")
 
     p = add("trim", cmd_trim, "cut the trailing audio after the conversation",
             "Find the end of the conversation (first long silence after 5 min) and cut there;\n"
@@ -384,6 +405,14 @@ def build_parser():
     rec_arg(p)
     p.add_argument("--with-audio", action="store_true", help="include audio.mp3")
 
+    p = add("engine", cmd_engine, "show or set the transcription engine",
+            "Show or set the engine of the live and final transcripts (TRANSCRIBE_ENGINE):\n"
+            "local runs Whisper on this computer, no diarization; whisperx needs the WhisperX\n"
+            "tool and is fast with an NVIDIA GPU; voxtral sends the audio to Mistral\n"
+            "(MISTRAL_API_KEY). auto = whisperx with an NVIDIA GPU and WhisperX, else local.",
+            epilog="Example:\n  mento engine local")
+    p.add_argument("name", nargs="?", choices=("auto", *ENGINES))
+    p.add_argument("--json", action="store_true", help='{"engine", "setting", "mistral"}')
     add("setup", cmd_setup, "configure tokens, recordings dir, speaker name, engine")
     p = add("install", cmd_install, "panel icon at login, app menu entry, Claude Code plugin",
             "Desktop integration (autostart of the panel icon, app menu entry) and the\n"

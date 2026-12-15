@@ -1,10 +1,12 @@
+import json
+
 import pytest
 
 from mento import cli, config
 from mento.trim import find_cut
 
 COMMANDS = ["start", "pause", "resume", "stop", "status", "tray", "transcribe", "trim", "list", "show",
-            "cat", "search", "path", "rename", "open", "push", "setup", "install", "live", "context"]
+            "cat", "search", "path", "rename", "open", "push", "setup", "install", "live", "context", "engine"]
 
 
 @pytest.mark.parametrize("command", COMMANDS)
@@ -69,3 +71,22 @@ def test_start_runs_live_by_default_and_records_without_it(cfg, session, monkeyp
         cli.cmd_start(cfg, session, cli.build_parser().parse_args(["start", "--live"]))
     cli.cmd_start(cfg, session, cli.build_parser().parse_args(["start", "--no-live"]))
     assert len(started) == 3
+
+
+def test_engine_is_stored_without_the_environment(tmp_path, monkeypatch, capsys):
+    file = tmp_path / "mento.conf"
+    monkeypatch.setattr(config, "config_file", lambda: file)
+    monkeypatch.delenv("TRANSCRIBE_ENGINE", raising=False)
+    monkeypatch.delenv("MISTRAL_API_KEY", raising=False)
+    assert cli.main(["engine", "voxtral"]) == 1  # no key, nothing written
+    assert "MISTRAL_API_KEY" in capsys.readouterr().err and not file.exists()
+
+    monkeypatch.setenv("MISTRAL_API_KEY", "mk")
+    assert cli.main(["engine", "voxtral", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"engine": "voxtral", "setting": "voxtral",
+                                                   "mistral": True}
+    assert config.parse(file.read_text(encoding="utf-8")) == {"TRANSCRIBE_ENGINE": "voxtral"}
+
+    assert cli.main(["engine", "auto"]) == 0
+    assert "TRANSCRIBE_ENGINE: auto" in capsys.readouterr().out
+    assert config.parse(file.read_text(encoding="utf-8")) == {}

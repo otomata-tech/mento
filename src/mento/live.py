@@ -2,7 +2,10 @@
 
 A process detached from the recorder follows mic.pcm and system.pcm as they
 grow, cuts them at a quiet instant and transcribes each piece, with the engine
-of TRANSCRIBE_ENGINE unless told otherwise:
+of TRANSCRIBE_ENGINE unless told otherwise (transcribe.resolve_engine):
+- local: Whisper in this very process (local_whisper.py, LOCAL_MODEL), loaded once
+  for the meeting; a piece every ~10-20 s, as each one costs a 30 s window of the
+  model on a CPU; the end of the text already transcribed given as prompt;
 - whisperx: a faster-whisper model (LIVE_MODEL, large-v3-turbo) loaded once for
   the whole meeting, in a worker run under the WhisperX tool's Python
   (whisper_worker.py) — the whisperx command itself reloads its models on every
@@ -46,23 +49,22 @@ from pathlib import Path
 import httpx
 import numpy as np
 
-from . import config, context, transcribe
+from . import config, context, local_whisper, transcribe
 from .recorder import SAMPLE_RATE
 from .session import Session
-from .transcript import classify, fmt_stamp, is_local
+from .transcript import classify, fmt_stamp, label
 
 FRAME = SAMPLE_RATE // 10  # 100 ms, the frame of transcript.classify
 # (min, max) length of a piece: it is sent once max seconds are pending, cut at the
 # quietest frame between the two marks
-PIECES = {"whisperx": (3, 6), "voxtral": (10, 20)}
-PROMPT_TAIL = 200  # characters of the text already transcribed, given as prompt (whisperx)
+PIECES = {"local": (10, 20), "whisperx": (3, 6), "voxtral": (10, 20)}
+PROMPT_TAIL = 200  # characters of the text already transcribed, given as prompt (Whisper)
 PUSH_EVERY_S = 5  # heartbeat to mento.cc, which also brings back the page's context
 SILENT_DB = -60.0  # a piece without any frame above this is not sent
 POLL_S = 1.0
 RETRY_S = 15
 HEARTBEAT_TIMEOUT = 120  # longer than one Voxtral call
 REQUEST_TIMEOUT = 60
-OTHERS = "OTHERS"
 ACTIVE = ("starting", "recording", "paused")
 
 
@@ -75,6 +77,8 @@ def check_ready(cfg, engine):
     if engine == "voxtral":
         if not cfg.get("MISTRAL_API_KEY"):
             raise LiveError("live with Voxtral: MISTRAL_API_KEY not set, run 'mento setup'")
+    elif engine == "local":
+        transcribe.check_local()
     else:
         transcribe.whisperx_python()
 
@@ -133,11 +137,36 @@ def write_wav(path, tracks):
 
 
 def engine_and_model(cfg, engine=None, model=None):
-    engine = engine or cfg.get("TRANSCRIBE_ENGINE")
-    if engine not in transcribe.ENGINES:
-        raise LiveError(f"unknown engine: {engine} (whisperx or voxtral)")
-    default = cfg.get("VOXTRAL_MODEL") if engine == "voxtral" else cfg.get("LIVE_MODEL")
-    return engine, model or default
+    engine = transcribe.resolve_engine(cfg, engine)
+    return engine, model or transcribe.default_model(cfg, engine, live=True)
+
+
+def whisper_prompt(vocab, previous):
+    """Whisper drops the start of an over-long prompt: the vocabulary first, then the
+    last words heard, which the piece follows on from."""
+    return f"{vocab}.\n{previous}" if vocab and previous else vocab or previous
+
+
+class InProcessWhisper:
+    """The local engine's runner: the model is loaded once, at start (downloaded on first
+    use), and kept for the meeting. Loaded and run in the loop's thread: MLX streams
+    belong to the thread that made them."""
+
+    def __init__(self, model):
+        self.model = model
+        self.whisper = None
+
+    def start(self):
+        if self.whisper is None:
+            self.whisper = transcribe.load_local(self.model)
+
+    def __call__(self, wav, cfg, *, language, vocab, previous="", **_):
+        self.start()
+        return list(self.whisper.segments(local_whisper.load_wav(wav), language=language,
+                                          prompt=whisper_prompt(vocab, previous)))
+
+    def close(self):
+        self.whisper = None
 
 
 class LocalWhisper:
@@ -175,16 +204,17 @@ class LocalWhisper:
         if not self.ready:
             self.ask()  # {"ready": true} once the model is loaded
             self.ready = True
-        # Whisper drops the start of an over-long prompt: the vocabulary first, then the
-        # last words heard, which the piece follows on from
-        prompt = f"{vocab}.\n{previous}" if vocab and previous else vocab or previous
-        return self.ask({"wav": str(wav), "language": language, "prompt": prompt})["segments"]
+        return self.ask({"wav": str(wav), "language": language,
+                         "prompt": whisper_prompt(vocab, previous)})["segments"]
 
     def close(self):
         if self.proc is not None:
             self.proc.kill()
             self.proc.wait()
             self.proc = None
+
+
+MODEL_RUNNERS = (InProcessWhisper, LocalWhisper)  # a model loaded at start, closed at the end
 
 
 class Live:
@@ -197,9 +227,7 @@ class Live:
         self.min_s, self.max_s = PIECES[self.engine]
         self.vocab = context.vocabulary(self.folder)
         self.language = cfg.get("WHISPER_LANGUAGE") if language is None else language
-        if runner is None:
-            runner = self.voxtral if self.engine == "voxtral" else LocalWhisper(cfg, self.model)
-        self.runner = runner
+        self.runner = runner or self.make_runner()
         self.session = session or Session(config.state_dir())
         self.local_speaker = cfg.get("LOCAL_SPEAKER")
         self.mic_db, self.sys_db = [], []
@@ -215,6 +243,13 @@ class Live:
         self.push_error = None
         self.pushed_at = 0.0
         self.page_context = None  # last context seen on the recording's page
+
+    def make_runner(self):
+        if self.engine == "voxtral":
+            return self.voxtral
+        if self.engine == "local":
+            return InProcessWhisper(self.model)
+        return LocalWhisper(self.cfg, self.model)
 
     def voxtral(self, wav, cfg, previous="", **kw):
         # A short timeout: a stuck call would stall the live transcript, the piece is retried
@@ -329,11 +364,7 @@ class Live:
             if not text:
                 continue
             start, end = start_s + seg.get("start", 0), start_s + seg.get("end", 0)
-            if frames is None:
-                speaker = "UNKNOWN"
-            else:
-                speaker = self.local_speaker if is_local(frames, start, end) else OTHERS
-            lines.append(f"[{fmt_stamp(start)}] {speaker}: {text}")
+            lines.append(f"[{fmt_stamp(start)}] {label(frames, start, end, self.local_speaker)}: {text}")
         return lines
 
     # ── Loop ─────────────────────────────────────────────────────────────────
@@ -356,12 +387,12 @@ class Live:
         try:
             self.loop()
         finally:
-            if isinstance(self.runner, LocalWhisper):
+            if isinstance(self.runner, MODEL_RUNNERS):
                 self.runner.close()
 
     def loop(self):
         check_ready(self.cfg, self.engine)
-        if isinstance(self.runner, LocalWhisper):
+        if isinstance(self.runner, MODEL_RUNNERS):
             self.runner.start()
         retry_at = 0.0
         while self.recording():

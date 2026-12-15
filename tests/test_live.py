@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from mento import control, live
+from mento.media import ffmpeg
 from mento.recorder import SAMPLE_RATE
 
 
@@ -134,11 +135,50 @@ def test_check_ready_needs_the_mistral_key(cfg):
 
 
 def test_engine_follows_the_config(cfg):
-    assert live.engine_and_model(cfg) == ("whisperx", "large-v3-turbo")  # LIVE_MODEL
+    cfg.values.update(TRANSCRIBE_ENGINE="whisperx", LIVE_MODEL="large-v3", LOCAL_MODEL="small")
+    assert live.engine_and_model(cfg) == ("whisperx", "large-v3")  # LIVE_MODEL
     assert live.engine_and_model(cfg, "voxtral") == ("voxtral", "voxtral-mini-latest")
-    assert live.engine_and_model(cfg, "whisperx", "small") == ("whisperx", "small")
-    with pytest.raises(live.LiveError, match="unknown engine"):
+    assert live.engine_and_model(cfg, "whisperx", "medium") == ("whisperx", "medium")
+    assert live.engine_and_model(cfg, "local") == ("local", "small")  # LOCAL_MODEL
+    with pytest.raises(live.transcribe.TranscribeError, match="unknown engine"):
         live.engine_and_model(cfg, "nope")
+
+
+def test_check_ready_needs_the_local_library(cfg, monkeypatch):
+    monkeypatch.setattr(live.transcribe.importlib.util, "find_spec", lambda name: None)
+    with pytest.raises(live.transcribe.TranscribeError, match="not installed"):
+        live.check_ready(cfg, "local")
+
+
+class FakeWhisper:
+    loads = 0
+
+    def __init__(self, model):
+        FakeWhisper.loads += 1
+        self.prompts = []
+
+    def segments(self, audio, *, language=None, prompt=None):
+        self.prompts.append(prompt)
+        yield {"start": 0.0, "end": 1.0, "text": f" {len(audio)} samples"}
+
+
+def test_local_runner_loads_the_model_once(cfg, tmp_path, monkeypatch):
+    FakeWhisper.loads = 0
+    monkeypatch.setattr(live.transcribe, "load_local", FakeWhisper)
+    wav = tmp_path / "piece.wav"
+    ffmpeg("-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono", "-t", "1", "-c:a", "pcm_s16le", str(wav))
+    runner = live.InProcessWhisper("small")
+    runner.start()
+    assert runner(wav, cfg, language="fr", vocab="DSN")[0]["text"] == " 16000 samples"
+    runner(wav, cfg, language="fr", vocab="DSN", previous="la suite")
+    assert FakeWhisper.loads == 1
+    assert runner.whisper.prompts == ["DSN", "DSN.\nla suite"]
+
+
+def test_local_pieces_are_long(cfg, session, recording):
+    lv = live.Live(recording, cfg, engine="local", runner=fake_runner([]), session=session)
+    _paths, end = lv.next_piece()
+    assert 10 * SAMPLE_RATE <= end <= 15 * SAMPLE_RATE  # cut in the silence at 14-15 s
 
 
 FAKE_WORKER = """
@@ -178,7 +218,7 @@ def test_local_whisper_keeps_one_worker(cfg, tmp_path, monkeypatch):
 
 def test_whisperx_pieces_are_short_and_follow_on(cfg, session, recording):
     calls = []
-    lv = live.Live(recording, cfg, runner=fake_runner(calls), session=session)
+    lv = live.Live(recording, cfg, engine="whisperx", runner=fake_runner(calls), session=session)
     paths, end = lv.next_piece()
     assert 3 * SAMPLE_RATE <= end <= 6 * SAMPLE_RATE
     lv.transcribe_piece(paths, end)

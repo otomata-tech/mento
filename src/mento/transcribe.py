@@ -1,6 +1,12 @@
-"""Transcription with speaker diarization: WhisperX (local) or Voxtral (Mistral API).
+"""Transcription: local (in this process), WhisperX (GPU, diarized) or Voxtral (Mistral API).
 
-Both engines get the same input — a 16 kHz mono downmix in which, for
+- local: Whisper run by mento itself (local_whisper.py: mlx-whisper on Apple Silicon,
+  faster-whisper on the CPU elsewhere), no diarization: the two tracks tell the
+  local speaker from the others; the default unless WhisperX can use an NVIDIA GPU;
+- whisperx: the WhisperX tool, with pyannote diarization, fast with CUDA;
+- voxtral: the Mistral API, diarized; the audio leaves the machine.
+
+Every engine gets the same input — a 16 kHz mono downmix in which, for
 dual-track recordings, each channel was levelled on its own (the system
 channel follows the output volume and can sit 20 dB below the mic) — and
 return segments {start, end, speaker, text}. transcript.py then pins the
@@ -11,6 +17,7 @@ and pins its own Python, so it is called as a command, never imported.
 """
 
 import datetime as dt
+import importlib.util
 import json
 import os
 import re
@@ -21,11 +28,11 @@ from pathlib import Path
 
 import httpx
 
-from . import config, context, media
+from . import config, context, local_whisper, media
 from .library import set_meta
 from .transcript import format_lines
 
-ENGINES = ("whisperx", "voxtral")
+ENGINES = ("local", "whisperx", "voxtral")
 MISTRAL_URL = "https://api.mistral.ai/v1/audio/transcriptions"
 PROMPT_WARN_CHARS = 600  # Whisper keeps only the last ~220 tokens of its prompt
 
@@ -58,12 +65,61 @@ def prepare_input(audio, dual_track, workdir):
 
 # ── Engines ──────────────────────────────────────────────────────────────────
 
+def has_cuda():
+    return shutil.which("nvidia-smi") is not None
+
+
+def resolve_engine(cfg, engine=None):
+    """The engine asked for, else TRANSCRIBE_ENGINE, else whisperx with an NVIDIA GPU, else local."""
+    engine = engine or cfg.get("TRANSCRIBE_ENGINE")
+    if not engine:
+        engine = "whisperx" if shutil.which("whisperx") and has_cuda() else "local"
+    if engine not in ENGINES:
+        raise TranscribeError(f"unknown engine: {engine} ({', '.join(ENGINES)})")
+    return engine
+
+
+def default_model(cfg, engine, live=False):
+    if engine == "voxtral":
+        return cfg.get("VOXTRAL_MODEL")
+    if engine == "local":
+        return cfg.get("LOCAL_MODEL")
+    return cfg.get("LIVE_MODEL") if live else cfg.get("WHISPER_MODEL")
+
+
+def check_local():
+    """The local engine's library is installed (it comes with mento)."""
+    name = local_whisper.library()
+    if importlib.util.find_spec(name) is None:
+        raise TranscribeError(f"local engine: {name} is not installed — reinstall mento "
+                              "(or use --engine voxtral)")
+
+
+def load_local(model):
+    check_local()
+    try:
+        return local_whisper.load(model)
+    except ValueError as e:
+        raise TranscribeError(f"local engine: {e}") from e
+
+
+def run_local(wav, cfg, *, model, language, vocab, speakers, out=print, **_):
+    if speakers:
+        out("The local engine does not diarize: the speaker count is ignored")
+    whisper = load_local(model)
+    segments = []
+    for seg in whisper.segments(local_whisper.load_wav(wav), language=language, prompt=vocab):
+        out(seg["text"].strip())
+        segments.append(seg)
+    return segments
+
+
 def whisperx_exe():
     exe = shutil.which("whisperx")
     if not exe:
         raise TranscribeError(
             "whisperx not found. Install it: uv tool install whisperx --python 3.12 "
-            "(or use --engine voxtral)")
+            "(or use --engine local or voxtral)")
     return exe
 
 
@@ -154,7 +210,7 @@ def voxtral_segments(payload):
     return segments
 
 
-RUNNERS = {"whisperx": run_whisperx, "voxtral": run_voxtral}
+RUNNERS = {"local": run_local, "whisperx": run_whisperx, "voxtral": run_voxtral}
 
 
 # ── Pipeline ─────────────────────────────────────────────────────────────────
@@ -162,12 +218,10 @@ RUNNERS = {"whisperx": run_whisperx, "voxtral": run_voxtral}
 def transcribe(cfg, *, folder=None, file=None, engine=None, prompt="", speakers="",
                language=None, model=None, out=print):
     """Transcribes a recording folder or a media file; returns the transcript path."""
-    engine = engine or cfg.get("TRANSCRIBE_ENGINE")
-    if engine not in ENGINES:
-        raise TranscribeError(f"unknown engine: {engine} (whisperx or voxtral)")
+    engine = resolve_engine(cfg, engine)
     span = parse_speakers(speakers)
     language = cfg.get("WHISPER_LANGUAGE") if language is None else language
-    model = model or (cfg.get("VOXTRAL_MODEL") if engine == "voxtral" else cfg.get("WHISPER_MODEL"))
+    model = model or default_model(cfg, engine)
     context.check_config(cfg)
     vocab = context.vocabulary(folder, prompt=prompt) if folder else context.vocabulary(prompt=prompt)
     if len(vocab) > PROMPT_WARN_CHARS:
