@@ -74,7 +74,8 @@ def run_pystray():
 
     def image(name):
         if name not in images:
-            images[name] = Image.open(HERE / "icons" / f"{name}.png")
+            # 32 px: pystray scales it to the tray, sharp on high-DPI screens too
+            images[name] = Image.open(HERE / "icons" / f"{name}@2x.png")
         return images[name]
 
     def action(name):

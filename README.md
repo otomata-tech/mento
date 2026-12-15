@@ -30,6 +30,28 @@ the CI runs the test suite, but capture has not been tried on real hardware yet.
   [BlackHole](https://github.com/ExistentialAudio/BlackHole) or Background Music;
   otherwise only the mic is recorded.
 
+### Desktop apps (Windows, macOS)
+
+The [Build workflow](.github/workflows/build.yml) makes a Windows installer
+(`Mento-<version>-windows-x64-setup.exe`) and a macOS app for Apple Silicon
+(`Mento-<version>-macos-arm64.dmg`), kept as artifacts of each run. They bundle Python,
+ffmpeg and the local transcription engine; the Whisper model is downloaded on first use.
+
+- **Windows**: the installer needs no admin rights. It puts `mento` and `mento-tray` in
+  `%LOCALAPPDATA%\Programs\Mento`, adds that folder to your `PATH`, creates the Start
+  Menu entry and starts the panel icon at login. It is not signed: SmartScreen warns
+  about an unknown publisher — *More info*, then *Run anyway*.
+- **macOS**: drag `Mento.app` to Applications. It is not notarized (ad hoc signature
+  only): the first time, right-click the app, *Open*, then *Open* again — or *System
+  Settings → Privacy & Security → Open Anyway*; from a terminal,
+  `xattr -dr com.apple.quarantine /Applications/Mento.app`. macOS asks for the microphone
+  on the first recording. The app is the menu bar icon; the command is inside it:
+  `sudo ln -s /Applications/Mento.app/Contents/MacOS/mento /usr/local/bin/mento`, then
+  `mento install` to start the icon at login.
+  System audio still needs BlackHole (above); native capture (ScreenCaptureKit, a Swift
+  helper) is the next step, and so are monochrome *template* menu bar icons (pystray shows
+  the colour ones).
+
 ## Transcription
 
 Three engines, chosen with `--engine`, `mento engine <name>`, the panel icon's
