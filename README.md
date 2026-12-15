@@ -79,13 +79,22 @@ track; diarization only tells the remote speakers apart. Remote voices that are 
 apart are labelled `Interlocuteurs` (older transcripts say `OTHERS`) — or carry the name of
 the meeting's only remote participant (see *Participants*).
 
+**Loops**: Whisper sometimes repeats a phrase over and over. The same phrase at least three
+times in a row, over at least eight words, is cut to its first occurrence, within a segment
+or over consecutive segments of a speaker — live and in the final transcript, whatever the
+engine (`oui, oui, oui` stays). Whisper's own guards are on (`compression_ratio_threshold`,
+`log_prob_threshold`, `no_speech_threshold`), the text of a 30 s window is not carried
+into the next one (`condition_on_previous_text` off), and faster-whisper never decodes the
+same 10 tokens twice in a window (`no_repeat_ngram_size`; mlx-whisper has no such option).
+
 **Live transcript**, with every recording (`LIVE=1`, the default; `mento start --no-live`
 to skip it): a process follows the tracks and transcribes a piece every ~3-6 s, cut at a
 pause; `live.txt` grows in the recording folder (`mento live -f` follows it). Same engines:
 `local` keeps its model loaded for the whole meeting and transcribes a piece every
 ~10-20 s; `whisperx` keeps a faster-whisper model (`LIVE_MODEL`, large-v3-turbo) loaded
 on the GPU (the one shipped with the WhisperX tool), a piece every ~3-6 s; both give the
-model the end of the text already transcribed, nothing leaves the machine. `voxtral`
+model the end of the text already transcribed, unless that piece looped, and nothing leaves
+the machine. `voxtral`
 sends pieces of ~10-20 s to Mistral. The context is read again before each piece (see below). With `LIVE_PUSH=1`, the
 lines also go to the recording's page on [mento.cc](https://mento.cc), where the context can
 be changed too, and the participants. Live lines tell `LOCAL_SPEAKER` from the remote side
@@ -104,7 +113,12 @@ like `CLAUDE.md` files:
    start), or the context field of the recording's page on mento.cc — the same place.
 
 Terms are separated by commas or line breaks; `#` headings, list bullets and
-`<!-- comments -->` are ignored. The live transcript and the final one both use it.
+`<!-- comments -->` are ignored. The live transcript and the final one both use it. With
+faster-whisper (the `local` engine off Apple Silicon, the `whisperx` live), the vocabulary
+goes as `hotwords`, kept in the prompt of every 30 s window of a long recording; mlx-whisper
+has no such option: it is in the prompt of the first window only. Voxtral gets it as
+`context_bias`. Give the mission's vocabulary at start (local `MENTO.md`, `--prompt`): the
+live transcript only knows what is in the context while it runs.
 
 ## Participants
 

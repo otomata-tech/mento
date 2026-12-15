@@ -1,7 +1,7 @@
 import pytest
 
 from mento.media import ffmpeg
-from mento.transcript import REMOTE, fmt_stamp, format_lines, remote_label
+from mento.transcript import REMOTE, clean, drop_repeats, fmt_stamp, format_lines, remote_label
 
 SEGMENTS = [
     {"start": 0.2, "end": 1.4, "speaker": "SPEAKER_01", "text": " Bonjour."},
@@ -65,3 +65,39 @@ def test_without_two_tracks_the_remote_side_is_not_named(tmp_path):
     audio = make_audio(tmp_path / "a.wav", *DUAL)
     lines = format_lines(SEGMENTS, audio, False, "Alexis", ["Camille Roux"])
     assert lines == ["[00:00] SPEAKER_01: Bonjour.", "[00:02] SPEAKER_01: Salut."]
+
+
+@pytest.mark.parametrize("text, expected", [
+    # a loop is cut to its first occurrence, ended like the last one
+    ("Il faut voir, et on l'aide, et on l'aide, et on l'aide, et on l'aide.", "Il faut voir, et on l'aide."),
+    ("Acme, Acme, Acme, Acme, Acme, Acme, Acme, Acme, Acme, Acme", "Acme"),
+    ("Merci. Merci. Merci. Merci. Merci. Merci. Merci. Merci. Fin.", "Merci. Fin."),
+    ("Papa ? Papa ? Papa ? Papa ? Papa ? Papa ? Papa ? Papa ?", "Papa ?"),  # detached punctuation
+    # what people do say twice or thrice stays
+    ("Oui, oui, oui, t'inquiète pas.", "Oui, oui, oui, t'inquiète pas."),
+    ("Non non, c'est ça, c'est ça.", "Non non, c'est ça, c'est ça."),
+    ("  Bonjour  à tous ", "Bonjour à tous"),
+])
+def test_drop_repeats(text, expected):
+    assert drop_repeats(text) == expected
+
+
+def test_clean_cuts_loops_within_and_across_segments():
+    seg = {"start": 1.0, "end": 2.0, "speaker": "SPEAKER_00", "text": " Je vous rappelle demain matin."}
+    segments = [
+        {"start": 0.0, "end": 1.0, "speaker": "SPEAKER_00", "text": " Bonjour."},
+        seg, {**seg, "start": 2.0, "end": 3.0}, {**seg, "start": 3.0, "end": 4.0},
+        {"start": 4.0, "end": 5.0, "speaker": "SPEAKER_01", "text": " Bonjour."},
+    ]
+    kept, looped = clean(segments)
+    assert looped and [s["text"] for s in kept] == [" Bonjour.", " Je vous rappelle demain matin.", " Bonjour."]
+    assert (kept[1]["start"], kept[1]["end"]) == (1.0, 4.0)  # over the span of the loop
+    # twice is not a loop, nor three short answers, nor the same words from two speakers
+    for segments in ([seg, seg], [{**seg, "text": "Oui."}] * 3, [seg, {**seg, "speaker": "SPEAKER_01"}, seg]):
+        assert clean(segments) == (segments, False)
+
+
+def test_clean_flags_text_that_compresses_like_a_loop():
+    text = " ".join(f"la ligne {w}, la ligne de paiement," for w in ("un", "deux", "trois", "quatre", "cinq"))
+    kept, looped = clean([{"start": 0, "end": 1, "text": text}])
+    assert looped and kept[0]["text"] == text  # not a run of one phrase: left as it is

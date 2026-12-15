@@ -9,9 +9,10 @@
 Every engine gets the same input — a 16 kHz mono downmix in which, for
 dual-track recordings, each channel was levelled on its own (the system
 channel follows the output volume and can sit 20 dB below the mic) — and
-return segments {start, end, speaker, text}. transcript.py then pins the
-local speaker from the mic track, names the remote side after the only remote
-participant when it can, and writes the lines.
+return segments {start, end, speaker, text}. transcript.py then cuts the loops
+(transcript.clean, the rule of the live transcript), pins the local speaker from
+the mic track, names the remote side after the only remote participant when it
+can, and writes the lines.
 
 WhisperX is a separate tool (`uv tool install whisperx`): it brings PyTorch
 and pins its own Python, so it is called as a command, never imported.
@@ -31,7 +32,7 @@ import httpx
 
 from . import config, context, local_whisper, media
 from .library import set_meta
-from .transcript import format_lines
+from .transcript import clean, format_lines
 
 ENGINES = ("local", "whisperx", "voxtral")
 MISTRAL_URL = "https://api.mistral.ai/v1/audio/transcriptions"
@@ -109,7 +110,7 @@ def run_local(wav, cfg, *, model, language, vocab, speakers, out=print, **_):
         out("The local engine does not diarize: the speaker count is ignored")
     whisper = load_local(model)
     segments = []
-    for seg in whisper.segments(local_whisper.load_wav(wav), language=language, prompt=vocab):
+    for seg in whisper.segments(local_whisper.load_wav(wav), language=language, vocab=vocab):
         out(seg["text"].strip())
         segments.append(seg)
     return segments
@@ -249,8 +250,9 @@ def transcribe(cfg, *, folder=None, file=None, engine=None, prompt="", speakers=
     out(f"Transcribing with {engine} ({model}): {audio}")
     with tempfile.TemporaryDirectory() as tmp:
         wav = prepare_input(audio, dual_track, tmp)
-        segments = RUNNERS[engine](wav, cfg, model=model, language=language, vocab=vocab,
-                                   speakers=span, log_path=out_dir / f"{engine}.log", out=out)
+        segments, _ = clean(RUNNERS[engine](wav, cfg, model=model, language=language, vocab=vocab,
+                                            speakers=span, log_path=out_dir / f"{engine}.log",
+                                            out=out))
         lines = format_lines(segments, audio, dual_track, cfg.get("LOCAL_SPEAKER"), participants)
     if not lines:
         raise TranscribeError("empty transcript — the audio may be silent")

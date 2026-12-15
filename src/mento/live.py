@@ -14,6 +14,11 @@ of TRANSCRIBE_ENGINE unless told otherwise (transcribe.resolve_engine):
 - voxtral: the Mistral API, for a machine without WhisperX; a piece every ~10-20 s.
 Lines carry the recording's clock, pauses excluded, like the final transcript.
 
+Loops: Whisper sometimes repeats a phrase over and over, and the prompt made of the
+last words heard would carry the loop into the next piece. Each piece goes through
+transcript.clean, which cuts the loop to one occurrence; a piece that looped is left
+out of the prompt of the next ones.
+
 Context (see context.py): the MENTO.md frozen into the recording folder at start,
 then what is injected during the meeting (`mento context`, or the field of the
 recording's page on mento.cc, which lands in the same context.txt), and the
@@ -56,7 +61,7 @@ import numpy as np
 from . import config, context, local_whisper, transcribe
 from .recorder import SAMPLE_RATE
 from .session import Session
-from .transcript import classify, fmt_stamp, label, remote_label
+from .transcript import classify, clean, fmt_stamp, label, remote_label
 
 FRAME = SAMPLE_RATE // 10  # 100 ms, the frame of transcript.classify
 # (min, max) length of a piece: it is sent once max seconds are pending, cut at the
@@ -145,12 +150,6 @@ def engine_and_model(cfg, engine=None, model=None):
     return engine, model or transcribe.default_model(cfg, engine, live=True)
 
 
-def whisper_prompt(vocab, previous):
-    """Whisper drops the start of an over-long prompt: the vocabulary first, then the
-    last words heard, which the piece follows on from."""
-    return f"{vocab}.\n{previous}" if vocab and previous else vocab or previous
-
-
 class InProcessWhisper:
     """The local engine's runner: the model is loaded once, at start (downloaded on first
     use), and kept for the meeting. Loaded and run in the loop's thread: MLX streams
@@ -167,7 +166,7 @@ class InProcessWhisper:
     def __call__(self, wav, cfg, *, language, vocab, previous="", **_):
         self.start()
         return list(self.whisper.segments(local_whisper.load_wav(wav), language=language,
-                                          prompt=whisper_prompt(vocab, previous)))
+                                          vocab=vocab, previous=previous))
 
     def close(self):
         self.whisper = None
@@ -208,8 +207,8 @@ class LocalWhisper:
         if not self.ready:
             self.ask()  # {"ready": true} once the model is loaded
             self.ready = True
-        return self.ask({"wav": str(wav), "language": language,
-                         "prompt": whisper_prompt(vocab, previous)})["segments"]
+        return self.ask({"wav": str(wav), "language": language, "vocab": vocab,
+                         "previous": previous})["segments"]
 
     def close(self):
         if self.proc is not None:
@@ -314,16 +313,16 @@ class Live:
         tracks = self.read(paths, self.offset, end)
         mic_db = frame_levels(tracks[0])
         sys_db = frame_levels(tracks[1]) if len(tracks) > 1 else []
-        lines = []
+        lines, looped = [], False
         if max(mic_db + sys_db) >= SILENT_DB:
             with tempfile.TemporaryDirectory() as tmp:
                 piece = Path(tmp) / "piece.wav"
                 write_wav(piece, tracks)
                 wav = transcribe.prepare_input(piece, len(tracks) > 1, tmp)
-                segments = self.runner(wav, self.cfg, model=self.model, language=self.language,
-                                       vocab=self.read_context(), previous=self.previous,
-                                       speakers=None,
-                                       log_path=self.folder / "voxtral-live.log", out=lambda _: None)
+                segments, looped = clean(self.runner(
+                    wav, self.cfg, model=self.model, language=self.language,
+                    vocab=self.read_context(), previous=self.previous, speakers=None,
+                    log_path=self.folder / "voxtral-live.log", out=lambda _: None))
             lines = self.lines(segments, mic_db, sys_db)
         # Levels are kept only once the piece is done: a retry must not count them twice
         self.mic_db += mic_db
@@ -331,8 +330,9 @@ class Live:
         if lines:
             with open(live_file(self.folder), "a", encoding="utf-8") as f:
                 f.write("\n".join(lines) + "\n")
-            text = " ".join(line.split(": ", 1)[1] for line in lines)
-            self.previous = (self.previous + " " + text).strip()[-PROMPT_TAIL:]
+            if not looped:  # a loop must not reach the next piece through its prompt
+                text = " ".join(line.split(": ", 1)[1] for line in lines)
+                self.previous = (self.previous + " " + text).strip()[-PROMPT_TAIL:]
         self.offset = end
 
     # ── mento.cc ─────────────────────────────────────────────────────────────
