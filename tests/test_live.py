@@ -131,7 +131,7 @@ def test_stop_transcribes_the_rest_and_writes_the_transcript(cfg, session, recor
     assert transcript[2].endswith("Camille Roux: piece 3")
     meta = library.read_meta(recording)["transcription"]
     assert meta["source"] == "live" and meta["engine"] == "voxtral" and meta["language"] == "fr"
-    assert meta["model"] == "voxtral-mini-latest" and meta["dual_track"] is True
+    assert meta["model"] == "voxtral-mini-transcribe-3" and meta["dual_track"] is True
     assert meta["participants"] == ["Camille Roux"] and "Camille Roux" in meta["prompt"]
     # read as any transcript
     assert [x["speaker"] for x in library.read_lines(recording)] == ["Camille Roux", "Alexis",
@@ -255,7 +255,7 @@ def test_check_ready_needs_the_mistral_key(cfg):
 def test_engine_follows_the_config(cfg):
     cfg.values.update(TRANSCRIBE_ENGINE="whisperx", LIVE_MODEL="large-v3", LOCAL_MODEL="small")
     assert live.engine_and_model(cfg) == ("whisperx", "large-v3")  # LIVE_MODEL
-    assert live.engine_and_model(cfg, "voxtral") == ("voxtral", "voxtral-mini-latest")
+    assert live.engine_and_model(cfg, "voxtral") == ("voxtral", "voxtral-mini-transcribe-3")
     assert live.engine_and_model(cfg, "whisperx", "medium") == ("whisperx", "medium")
     assert live.engine_and_model(cfg, "local") == ("local", "small")  # LOCAL_MODEL
     with pytest.raises(live.transcribe.TranscribeError, match="unknown engine"):

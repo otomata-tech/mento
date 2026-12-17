@@ -40,7 +40,9 @@ DEFAULTS = {
     "WHISPER_DEVICE": "cuda",
     "WHISPER_BATCH_SIZE": "4",
     "WHISPER_COMPUTE_TYPE": "int8",
-    "VOXTRAL_MODEL": "voxtral-mini-latest",
+    # Transcribe 3: context_bias takes multi-word terms ("Claude Code"); voxtral-mini-latest
+    # (2602) refuses any term with a space or a comma
+    "VOXTRAL_MODEL": "voxtral-mini-transcribe-3",
     "LOCAL_MODEL": "large-v3-turbo",  # local engine, final and live transcripts
     "LIVE": "1",  # live transcript with every recording; 0 = only with --live or 'mento live'
     "LIVE_MODEL": "large-v3-turbo",  # whisperx live: 2x faster than large-v3 on short pieces
