@@ -515,7 +515,7 @@ def build_parser():
     p.add_argument("--with-audio", action="store_true", help="include audio.mp3")
 
     p = add("pull", cmd_pull, "transcribe here the meetings recorded in the browser",
-            "Take the meetings recorded on app.mento.cc/enregistrer with 'Sur mon poste' (the\n"
+            "Take the meetings recorded on me.mento.cc/enregistrer with 'Sur mon poste' (the\n"
             "account's MENTO_API_TOKEN), one at a time: claimed for this computer (renewed while it\n"
             "works, given back if it stops), audio downloaded into a library folder named after the\n"
             "recording (meta.json: source web, mento_id, title, participants; the context typed on\n"

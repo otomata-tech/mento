@@ -82,7 +82,7 @@ class Puller:
     def __init__(self, cfg, client=None, out=print, poste=None, transcriber=None):
         token = cfg.get("MENTO_API_TOKEN")
         if not token:
-            raise PushError("MENTO_API_TOKEN not set: create a token on https://app.mento.cc/jetons, "
+            raise PushError("MENTO_API_TOKEN not set: create a token on https://me.mento.cc/jetons, "
                             "then 'mento setup'")
         self.cfg, self.out = cfg, out
         self.transcriber = transcriber or transcribe

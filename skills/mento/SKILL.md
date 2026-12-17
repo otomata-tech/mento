@@ -129,7 +129,7 @@ Demande à l'utilisateur avant d'en traiter beaucoup d'un coup.
 
 ## Réunions enregistrées depuis le navigateur
 
-Une réunion enregistrée sur `app.mento.cc/enregistrer` (téléphone posé sur la table) avec
+Une réunion enregistrée sur `me.mento.cc/enregistrer` (téléphone posé sur la table) avec
 « Sur mon poste » attend sur mento.cc que le CLI de l'utilisateur la transcrive (« En attente de
 ton poste » sur sa page). `mento pull` les prend une à une : réservée pour ce poste, audio
 téléchargé dans un dossier de la bibliothèque au nom de l'enregistrement
