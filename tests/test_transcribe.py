@@ -41,13 +41,13 @@ def test_voxtral_request_and_speaker_names(cfg, tmp_path):
             {"start": 2.0, "end": 3.0, "text": "Re", "speaker_id": "speaker_2"},
         ]})
 
-    segments = tr.run_voxtral(wav, cfg, model="voxtral-mini-latest", language="fr",
-                              vocab="Claude, DSN", speakers=None, log_path=tmp_path / "v.log",
+    segments = tr.run_voxtral(wav, cfg, model="voxtral-mini-transcribe-3", language="fr",
+                              vocab="Claude Code, DSN", speakers=None, log_path=tmp_path / "v.log",
                               client=httpx.Client(transport=httpx.MockTransport(handler)))
     assert seen["auth"] == "Bearer mk"
     body = seen["body"]
     for field in (b'name="diarize"\r\n\r\ntrue', b'name="timestamp_granularities"\r\n\r\nsegment',
-                  b'name="context_bias"\r\n\r\nClaude', b'name="context_bias"\r\n\r\nDSN',
+                  b'name="context_bias"\r\n\r\nClaude Code\r\n', b'name="context_bias"\r\n\r\nDSN',
                   b'name="language"\r\n\r\nfr', b'filename="audio.mp3"'):
         assert field in body
     assert [s["speaker"] for s in segments] == ["SPEAKER_00", "SPEAKER_01", "SPEAKER_00"]
