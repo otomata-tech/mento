@@ -1,5 +1,8 @@
 import json
 import subprocess
+import sys
+
+import pytest
 
 from mento import tray_core
 
@@ -110,3 +113,17 @@ def test_fetch_with_nothing_to_do_says_nothing():
     assert model.pull() == (True, None)
     model = CliModel(1, "", "✗ Not transcribed: Point Acme: transcription failed\n")
     assert model.pull() == (False, "✗ Not transcribed: Point Acme: transcription failed")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in CLI is a shell script")
+def test_a_missing_cli_is_an_error_not_a_crash(tmp_path):
+    """While `uv tool install` replaces mento, the command is gone for a moment: the icon shows
+    an error and its next refresh finds it again (an exception would stop the refresh for good)."""
+    model = tray_core.Model([str(tmp_path / "mento")])
+    assert model.refresh()["state"] == "error"
+    assert "mento" in model.summary()
+    assert model.recent() == []
+    cli = tmp_path / "mento"
+    cli.write_text('#!/bin/sh\necho \'{"state": "recording", "id": "r", "elapsed_s": 75}\'\n')
+    cli.chmod(0o755)
+    assert model.refresh()["state"] == "recording" and model.elapsed() == "01:15"

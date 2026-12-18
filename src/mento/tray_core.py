@@ -47,8 +47,14 @@ class Model:
         self.pull_at = time.monotonic() + PULL_FIRST
 
     def call(self, *args):
-        return subprocess.run([*self.cli, *args], capture_output=True, text=True,
-                              encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
+        """The CLI's result. A CLI that cannot start (gone while `uv tool install` replaces it) is
+        a failed call like another, shown as an error: an exception here would stop the icon's
+        refresh for good (GLib drops a timer whose callback raises)."""
+        try:
+            return subprocess.run([*self.cli, *args], capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
+        except OSError as e:
+            return subprocess.CompletedProcess([*self.cli, *args], 127, "", f"{self.cli[0]}: {e.strerror}")
 
     def refresh(self):
         res = self.call("status", "--json")
