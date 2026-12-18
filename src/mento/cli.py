@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import __version__, config, context, control, library, live
+from . import __version__, config, context, control, dictate, library, live
 from .config import KEYS, SECRET_KEYS, Config, state_dir
 from .context import ContextError
 from .devices import DeviceError
@@ -24,7 +24,7 @@ REC_HELP = "recording: id (folder name), a unique prefix or part of it, or 'last
 DATES = "Dates: YYYY-MM-DD or Nd (7d = last 7 days). Times: SS, MM:SS or H:MM:SS."
 
 ERRORS = (library.UsageError, control.ControlError, TranscribeError, TrimError, PushError,
-          MediaError, DeviceError, LiveError, ContextError)
+          MediaError, DeviceError, LiveError, ContextError, dictate.DictateError)
 
 
 def fmt(seconds):
@@ -32,6 +32,22 @@ def fmt(seconds):
 
 
 # ── Recording ────────────────────────────────────────────────────────────────
+
+def cmd_dictate(cfg, session, args):
+    """A short WAV transcribed here, its text on stdout (no newline when piped: typed as is)."""
+    if args.stop:
+        print("stopped" if dictate.stop() else "not running")
+        return
+    if args.warm:
+        info = dictate.warm(cfg, args.engine, args.model)
+        print(f"ready: {info['engine']} {info['model']}", file=sys.stderr)
+        return
+    if not args.file:
+        raise library.UsageError("mento dictate FILE.wav (or --warm, --stop)")
+    text = dictate.dictate(cfg, args.file, prompt=args.prompt, language=args.language,
+                           engine=args.engine, model=args.model)
+    sys.stdout.write(text + ("\n" if sys.stdout.isatty() else ""))
+
 
 def live_engine(cfg, args):
     """(engine, model) of the live transcription, checked before anything starts."""
@@ -527,6 +543,25 @@ def build_parser():
     p.add_argument("--auto", action="store_true",
                    help="for the panel icon: silent when there is nothing to do, no token or a recording "
                         "in progress")
+
+    p = add("dictate", cmd_dictate, "transcribe a short WAV here, text on stdout (dictation)",
+            "Transcribe a short 16 kHz mono 16-bit WAV on this computer (engine whisperx or local,\n"
+            "never voxtral) and print its text, without a newline when piped. The vocabulary is\n"
+            "that of the MENTO.md files (global, then the current dir's) and --prompt. A server\n"
+            "keeps the model loaded: the first call starts it and waits for the model, the next\n"
+            "ones answer in under a second; it exits after 30 minutes without a request.\n"
+            "--warm starts it ahead (when the recording starts), --stop stops it (after\n"
+            "changing the engine or model).",
+            epilog="Example:\n  mento dictate --warm & arecord -f S16_LE -r 16000 -c 1 clip.wav\n"
+                   "  mento dictate clip.wav --prompt 'Otomata, mento'")
+    p.add_argument("file", nargs="?", help="16 kHz mono 16-bit WAV")
+    p.add_argument("--prompt", help="vocabulary: names, terms, comma-separated")
+    p.add_argument("--language", help="language (default: WHISPER_LANGUAGE)")
+    p.add_argument("--engine", choices=("whisperx", "local"), help="engine (default: TRANSCRIBE_ENGINE)")
+    p.add_argument("--model", help="model (default: LIVE_MODEL or LOCAL_MODEL)")
+    group = p.add_mutually_exclusive_group()
+    group.add_argument("--warm", action="store_true", help="start the server and load the model, no file")
+    group.add_argument("--stop", action="store_true", help="stop the server")
 
     p = add("engine", cmd_engine, "show or set the transcription engine",
             "Show or set the engine of the live and final transcripts (TRANSCRIBE_ENGINE):\n"

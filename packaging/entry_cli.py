@@ -1,7 +1,7 @@
 """Entry of the frozen `mento` command (PyInstaller builds, see mento.spec).
 
 The package starts its background processes as `sys.executable -m mento.recorder`
-or `-m mento.live` (control.spawn_detached). In a frozen app sys.executable is
+`-m mento.live` or `-m mento.dictate` (control.spawn_detached). In a frozen app sys.executable is
 this program, so those calls land here and run the module's main().
 """
 
@@ -9,7 +9,7 @@ import importlib
 import multiprocessing
 import sys
 
-BACKGROUND = ("mento.recorder", "mento.live")
+BACKGROUND = ("mento.recorder", "mento.live", "mento.dictate")
 
 
 def run():

@@ -84,6 +84,13 @@ commande : il amène PyTorch et impose sa version de Python.
   `DELETE` (remise en file) ; dépôt raté → transcript gardé, renvoyé au prochain `pull` sans
   refaire la transcription. Refusé pendant un enregistrement. La PR du CLI suppose l'API de la
   PR « transcription sur le poste » de mento.cc.
+- `dictate.py` (`mento dictate`, 3.10.0, demande d'Alexis du 18/12/2026 pour la dictée F8 dans kitty) : un WAV
+  court (16 kHz mono s16) → texte sur stdout, sans saut de ligne hors terminal. Moteurs locaux seuls (voxtral
+  refusé). Un serveur détaché (`python -m mento.dictate`, journal `dictate.log` dans le dossier d'état) garde le
+  modèle chargé : 8 s de chargement sur le GPU, puis ~1 s par appel CLI compris ; le premier appel le lance,
+  `--warm` le lance d'avance, `--stop` l'arrête, 30 min sans requête l'arrêtent. `multiprocessing.connection`
+  (socket du dossier d'état privé, tube nommé sous Windows) avec une clé dans ce dossier ; un seul serveur par
+  `flock` (`dictate.lock`). Vocabulaire : MENTO.md global et du dossier courant, puis `--prompt`.
 - `tray.py` : Linux → `tray_appindicator.py` sous le Python système (PyGObject) ;
   Windows/macOS → pystray. Les deux passent par `tray_core.py` et le CLI. « Refine
   transcript » (`mento refine last`, à l'arrêt) tourne à part des autres actions, avec une
