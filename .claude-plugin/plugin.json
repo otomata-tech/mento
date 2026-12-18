@@ -1,6 +1,6 @@
 {
   "name": "mento",
-  "version": "3.9.5",
+  "version": "3.10.0",
   "description": "Meeting recordings for Claude Code: start a meeting with its context (vocabulary, participants), follow its live transcript, find, read and search transcripts, refine them (voices told apart), rename, push to mento.cc. Claude writes the minutes from the transcript. Needs the mento CLI: installers at https://github.com/otomata-tech/mento/releases, or uv tool install git+https://github.com/otomata-tech/mento.",
   "author": {
     "name": "Alexis Laporte"
