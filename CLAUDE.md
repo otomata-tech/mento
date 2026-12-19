@@ -148,6 +148,9 @@ commande : il amène PyTorch et impose sa version de Python.
 - Plugin : Claude Code le met en cache **par version** ; toute modification de la skill
   exige d'incrémenter `version` dans `.claude-plugin/plugin.json` (et `pyproject.toml`).
   Valider avec `claude plugin validate .`.
+- Connexion au MCP de mento.cc : pas d'ID client dans `.mcp.json`. Claude Code et claude.ai
+  découvrent auth.mento.cc par les métadonnées de ressource protégée de `https://mento.cc/mcp`
+  et s'y présentent par CIMD (document de métadonnées du client), activé sur Logto.
 - `push` et `pull` suivent le contrat de l'API mento (`/api/v1`, Bearer `MENTO_API_TOKEN`,
   erreurs RFC 9457, `PushError.status`) : PUT by-ref idempotent, transcript en text/plain,
   audio par URL S3 signée dans les deux sens (Cloudflare plafonne les corps à 100 Mo).
