@@ -63,11 +63,10 @@ import wave
 from pathlib import Path
 
 import httpx
-import numpy as np
 
 from . import config, context, local_whisper, media, transcribe
 from .library import set_meta
-from .recorder import SAMPLE_RATE
+from .media import SAMPLE_RATE
 from .session import Session
 from .transcript import REMOTE, classify, clean, fmt_stamp, label, remote_label
 
@@ -166,6 +165,8 @@ def wait_finished(folder, timeout=FINISH_TIMEOUT, out=print):
 
 def frame_levels(samples):
     """dB of each full 100 ms frame of int16 samples."""
+    import numpy as np
+
     frames = samples[: len(samples) // FRAME * FRAME].astype(np.float64).reshape(-1, FRAME) / 32768
     power = (frames ** 2).mean(axis=1)
     return [float(10 * np.log10(p)) if p else -120.0 for p in power]
@@ -173,6 +174,8 @@ def frame_levels(samples):
 
 def cut_point(levels, min_s, max_s):
     """Frames to send: up to the quietest frame between min_s and max_s."""
+    import numpy as np
+
     lo, hi = min_s * 10, min(len(levels), max_s * 10)
     return lo + int(np.argmin(levels[lo:hi])) + 1
 
@@ -180,6 +183,8 @@ def cut_point(levels, min_s, max_s):
 def decode_tail(audio, start, channels):
     """Tracks of audio.mp3 from sample `start`, as the recorder wrote them (48 kHz, mic
     first)."""
+    import numpy as np
+
     raw = media.ffmpeg("-ss", f"{start / SAMPLE_RATE:.6f}", "-i", str(audio), "-f", "s16le",
                        "-ac", str(channels), "-ar", str(SAMPLE_RATE), "-", capture=True)
     data = np.frombuffer(raw, "<i2")
@@ -188,6 +193,8 @@ def decode_tail(audio, start, channels):
 
 def write_wav(path, tracks):
     """48 kHz WAV, one channel per track (mic left, system right)."""
+    import numpy as np
+
     data = np.stack(tracks, axis=1) if len(tracks) > 1 else tracks[0]
     with wave.open(str(path), "wb") as w:
         w.setnchannels(len(tracks))
@@ -324,6 +331,8 @@ class Live:
         return min(p.stat().st_size for p in paths) // 2
 
     def read(self, paths, start, end):
+        import numpy as np
+
         tracks = []
         for p in paths:
             with open(p, "rb") as f:  # closed at once: the recorder deletes them at stop
@@ -354,6 +363,8 @@ class Live:
 
     def piece_length(self, window):
         """Samples of the next piece in a window of max_s seconds: up to its quietest frame."""
+        import numpy as np
+
         levels = np.maximum.reduce([frame_levels(t) for t in window])
         return cut_point(list(levels), self.min_s, self.max_s) * FRAME
 

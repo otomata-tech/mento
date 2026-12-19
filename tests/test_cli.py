@@ -188,3 +188,12 @@ def test_refine_sends_the_transcript_with_live_push(cfg, session, monkeypatch, c
     monkeypatch.setattr(push, "push", down)
     assert cli.main(["refine", "last"]) == 1
     assert "not sent to mento.cc: mento.cc unreachable" in capsys.readouterr().err
+
+
+def test_the_cli_loads_without_numpy():
+    """The panel icon runs `mento status` every second: numpy (and the BLAS threads it starts,
+    over 2 s of CPU per call) is loaded only where audio is processed."""
+    import subprocess
+    import sys
+    code = "import sys, mento.cli, mento.control, mento.live, mento.transcribe; sys.exit('numpy' in sys.modules)"
+    assert subprocess.run([sys.executable, "-c", code]).returncode == 0

@@ -97,7 +97,7 @@ class Tray:
             ok, msg = self.model.set_transcription(choice)
             if not ok:
                 subprocess.run(["notify-send", "mento", msg])
-            GLib.idle_add(self.sync_transcription)
+            once(self.sync_transcription)
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -109,7 +109,7 @@ class Tray:
             ok, msg = self.model.run(action)
             if not ok:
                 subprocess.run(["notify-send", "mento", msg])
-            GLib.idle_add(self.done)
+            once(self.done)
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -118,7 +118,7 @@ class Tray:
         def work():
             _ok, msg = self.model.refine()
             subprocess.run(["notify-send", "mento", msg])
-            GLib.idle_add(self.refined)
+            once(self.refined)
 
         threading.Thread(target=work, daemon=True).start()
         self.update_menu()
@@ -156,7 +156,7 @@ class Tray:
             _ok, msg = self.model.pull()
             if msg:
                 subprocess.run(["notify-send", "mento", msg])
-                GLib.idle_add(self.refresh_recent)
+                once(self.refresh_recent)
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -180,6 +180,17 @@ class Tray:
         sub.show_all()
         self.recent_item.set_submenu(sub)
         return True
+
+
+def once(callback):
+    """Runs `callback` once in the GTK loop, from a worker thread. GLib runs an idle source
+    again as long as it returns True, and refresh_recent returns True for its 30 s timer:
+    passed as is, it would run `mento list` in a loop."""
+    def run():
+        callback()
+        return False
+
+    GLib.idle_add(run)
 
 
 def main():

@@ -124,6 +124,11 @@ commande : il amène PyTorch et impose sa version de Python.
 - `whisper_worker.py` : le WAV est lu à la main (le décodeur PyAV de faster-whisper casse
   sur la version que WhisperX épingle) et `import torch` précède faster-whisper sur cuda
   (CTranslate2 ne trouve pas seul le cuBLAS des roues nvidia-*).
+- numpy n'est importé que dans les fonctions qui traitent l'audio (`live`, `local_whisper`, `control.stop`),
+  jamais au chargement du CLI : l'icône lance `mento status` chaque seconde, et numpy y démarrait les fils de
+  sa bibliothèque de calcul (plus de 2 s de processeur par appel, le portable chauffait ; test
+  `test_the_cli_loads_without_numpy`). Dans `tray_appindicator.py`, un rappel passé à `GLib.idle_add` doit
+  rendre False (`once`), sinon GLib le relance en boucle.
 - soundcard perd un tiers des trames sans `blocksize` explicite au `recorder()`.
 - soundcard (Pulse) nomme son client d'après `sys.argv[1]` et plante sans ; et il lui
   faut le vrai `XDG_RUNTIME_DIR` (ne pas le surcharger en test).

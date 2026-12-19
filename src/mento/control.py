@@ -6,7 +6,6 @@ import sys
 from pathlib import Path
 
 from .library import set_meta
-from .recorder import finalize
 
 START_TIMEOUT = 15
 STOP_TIMEOUT = 1800  # encoding a long meeting takes a while
@@ -119,6 +118,7 @@ def stop(session, out=print):
 
     # interrupted (recorder died) or failed while recording: encode what was captured
     out(f"Recorder is gone ({status}) — encoding what was captured")
+    from .recorder import finalize  # numpy: kept out of `mento status` and `list`, run every second by the icon
     seconds = finalize(folder)
     session.clear()
     return folder, seconds
