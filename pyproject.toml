@@ -1,6 +1,6 @@
 [project]
 name = "mento"
-version = "3.10.1"
+version = "3.10.2"
 description = "Record meetings (mic and system audio on separate tracks) and transcribe them, on this computer or with diarization."
 readme = "README.md"
 license = "MIT"
