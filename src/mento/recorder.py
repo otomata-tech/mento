@@ -22,7 +22,7 @@ from . import config, devices, media
 from .library import set_meta
 from .session import Session
 
-SAMPLE_RATE = 48000
+SAMPLE_RATE = media.SAMPLE_RATE
 BLOCK = SAMPLE_RATE // 10  # 100 ms
 SILENT_DB = -60.0
 WATCHDOG_S = 120

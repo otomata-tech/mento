@@ -124,6 +124,14 @@ commande : il amène PyTorch et impose sa version de Python.
 - `whisper_worker.py` : le WAV est lu à la main (le décodeur PyAV de faster-whisper casse
   sur la version que WhisperX épingle) et `import torch` précède faster-whisper sur cuda
   (CTranslate2 ne trouve pas seul le cuBLAS des roues nvidia-*).
+- Icône : rien de lourd à chaque seconde. L'état vient d'un seul processus gardé ouvert, `mento status --json
+  --watch` (une ligne par seconde, avec le moteur ; `tray_core.Model.follow`, relancé au plus toutes les
+  `WATCH_RETRY` s s'il s'arrête) ; `mento list` n'est relu qu'au changement d'état, après une action ou toutes
+  les `RECENT_TTL` s ; l'AppIndicator ne pousse au panneau que ce qui a changé (chaque `set_*` est un message
+  D-Bus). Avant le 19/12/2026, un `mento status` par seconde chargeait numpy et ses fils de calcul : 11 % d'un
+  cœur et un portable à 91 °C. numpy n'est donc importé que dans les fonctions qui traitent l'audio (`live`,
+  `local_whisper`, `control.stop`), test `test_the_cli_loads_without_numpy`. Un rappel passé à `GLib.idle_add`
+  doit rendre False (`once`), sinon GLib le relance en boucle.
 - soundcard perd un tiers des trames sans `blocksize` explicite au `recorder()`.
 - soundcard (Pulse) nomme son client d'après `sys.argv[1]` et plante sans ; et il lui
   faut le vrai `XDG_RUNTIME_DIR` (ne pas le surcharger en test).

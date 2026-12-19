@@ -7,6 +7,8 @@ import sys
 
 import imageio_ffmpeg
 
+SAMPLE_RATE = 48000  # the tracks the recorder writes (s16le mono), read by live.py
+
 # No console window for the helpers spawned by the windowless tray on Windows
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 

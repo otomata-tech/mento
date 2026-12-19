@@ -16,15 +16,13 @@ higher temperature (GUARDS); faster-whisper also blocks a long run of tokens fro
 coming twice (NO_REPEAT_NGRAM), mlx-whisper has no such option. The loops left are cut
 by transcript.clean.
 
-Standard library and numpy only at import, no mento import: whisper_worker.py loads
+Standard library only at import (numpy where it is used), no mento import: whisper_worker.py loads
 this module too, under the Python of the WhisperX tool.
 """
 
 import platform
 import sys
 import wave
-
-import numpy as np
 
 SAMPLE_RATE = 16000
 COMPRESSION_RATIO = 2.4  # gzip ratio above which Whisper takes a text for a loop
@@ -61,6 +59,8 @@ def library():
 
 def load_wav(path):
     """Float samples of a 16 kHz mono 16-bit WAV (transcribe.prepare_input)."""
+    import numpy as np
+
     with wave.open(str(path), "rb") as w:
         if (w.getframerate(), w.getnchannels(), w.getsampwidth()) != (SAMPLE_RATE, 1, 2):
             raise ValueError(f"{path}: expected 16 kHz mono 16-bit")
@@ -108,6 +108,7 @@ class MlxWhisper:
             raise ValueError(f"unknown model for mlx-whisper: {model} "
                              f"({', '.join(MLX_REPOS)}, or a Hugging Face repo id)")
         import mlx_whisper
+        import numpy as np
 
         self.mlx_whisper = mlx_whisper
         self.segments(np.zeros(SAMPLE_RATE, np.float32))  # loads the model (kept by mlx_whisper)

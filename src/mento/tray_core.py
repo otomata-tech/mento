@@ -7,6 +7,7 @@ Python running tray_appindicator.py, outside the package's environment.
 import json
 import subprocess
 import sys
+import threading
 import time
 
 RECENT = 5
@@ -21,12 +22,21 @@ NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW
 # (TRANSCRIBE_ENGINE cleared: whisperx with an NVIDIA GPU, else local)
 TRANSCRIPTION = (("here", "On this computer"), ("voxtral", "Mistral (audio sent to Mistral)"))
 NO_MISTRAL = "Mistral — set MISTRAL_API_KEY with 'mento setup'"
-ENGINE_TTL = 30  # seconds between two reads of the engine setting
+# Recent recordings: read again when the recording state changes, after an action, and every
+# RECENT_TTL seconds (a transcript finished meanwhile); pystray rebuilds its menu every second
+RECENT_TTL = 300
+WATCH_RETRY = 5  # seconds between two starts of `mento status --watch`, when it keeps ending
 # The full transcription of the last recording, diarized: it replaces the live transcript
 REFINE, REFINING = "Refine transcript", "Refining transcript…"
 # Meetings recorded in the browser for this computer (`mento pull --auto`): fetched every
 # PULL_EVERY seconds while idle, the first time PULL_FIRST seconds after the icon starts
 PULL_EVERY, PULL_FIRST = 300, 60
+
+
+def not_started(cli, e):
+    """Why the CLI did not start, the cause first: the menu cuts the text at 80 characters, and a
+    long path (macOS temporary folders) would push the cause out."""
+    return f"mento: {e.strerror} ({cli[0]})"
 
 
 def fmt(seconds):
@@ -39,24 +49,66 @@ class Model:
     def __init__(self, cli):
         self.cli = list(cli)
         self.state = {"state": "idle"}
+        self.watcher = None  # `mento status --json --watch`, kept open
+        self.watcher_at = None
+        self.recent_rows, self.recent_at = [], None
         self.last_warning = None
         self.engine = {"engine": "local", "mistral": False}
-        self.engine_at = None
         self.refining = False
         self.pulling = False
         self.pull_at = time.monotonic() + PULL_FIRST
 
     def call(self, *args):
-        return subprocess.run([*self.cli, *args], capture_output=True, text=True,
-                              encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
+        """The CLI's result. A CLI that cannot start (gone while `uv tool install` replaces it) is
+        a failed call like another, shown as an error: an exception here would stop the icon's
+        refresh for good (GLib drops a timer whose callback raises)."""
+        try:
+            return subprocess.run([*self.cli, *args], capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
+        except OSError as e:
+            return subprocess.CompletedProcess([*self.cli, *args], 127, "", not_started(self.cli, e))
 
     def refresh(self):
-        res = self.call("status", "--json")
-        if res.returncode != 0:
-            self.state = {"state": "error", "error": res.stderr.strip()[:80]}
-        else:
-            self.state = json.loads(res.stdout)
+        """The latest line of `mento status --json --watch`: one process kept open, read by a
+        thread (a `mento status` started every second cost a tenth of a core). Started again
+        when it ended (mento reinstalled, killed), an error state meanwhile."""
+        if self.watcher is None or self.watcher.poll() is not None:
+            if self.watcher_at is None or time.monotonic() - self.watcher_at >= WATCH_RETRY:
+                self.watcher_at = time.monotonic()
+                self.start_watcher()
         return self.state
+
+    def start_watcher(self):
+        try:
+            proc = subprocess.Popen([*self.cli, "status", "--json", "--watch"], stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                                    errors="replace", creationflags=NO_WINDOW)
+        except OSError as e:
+            self.watcher = None
+            self.state = {"state": "error", "error": not_started(self.cli, e)[:80]}
+            return
+        self.watcher = proc
+        first = threading.Event()
+        threading.Thread(target=self.follow, args=(proc, first), daemon=True).start()
+        first.wait(10)  # the first line, or the end of a CLI that failed
+
+    def follow(self, proc, first):
+        for line in proc.stdout:
+            state = json.loads(line)
+            self.engine = state.pop("engine", self.engine)
+            if (state["state"], state.get("id")) != (self.state["state"], self.state.get("id")):
+                self.recent_at = None
+            self.state = state
+            first.set()
+        proc.wait()
+        error = proc.stderr.read().strip() or f"'mento status' ended ({proc.returncode})"
+        self.state = {"state": "error", "error": error[:80]}
+        first.set()
+
+    def stop(self):
+        """Closes the status process with the icon."""
+        if self.watcher is not None and self.watcher.poll() is None:
+            self.watcher.terminate()
 
     @property
     def status(self):
@@ -95,6 +147,7 @@ class Model:
     def run(self, *args):
         """(ok, message) of a CLI action: the last line it printed, its error on failure."""
         res = self.call(*args)
+        self.recent_at = None  # a recording started, stopped or changed: the list is read again
         ok = res.returncode == 0
         msg = (res.stdout if ok else res.stderr or res.stdout).strip().splitlines()
         return ok, (msg[-1] if msg else args[0])
@@ -132,6 +185,7 @@ class Model:
         self.pulling = True
         try:
             res = self.call("pull", "--auto")
+            self.recent_at = None
         finally:
             self.pulling = False
             self.pull_at = time.monotonic() + PULL_EVERY
@@ -140,13 +194,12 @@ class Model:
 
     # ── Transcription engine ─────────────────────────────────────────────────
 
-    def refresh_engine(self, force=False):
-        """`mento engine --json`, read again every ENGINE_TTL seconds."""
-        if force or self.engine_at is None or time.monotonic() - self.engine_at > ENGINE_TTL:
-            res = self.call("engine", "--json")
-            if res.returncode == 0:
-                self.engine = json.loads(res.stdout)
-            self.engine_at = time.monotonic()
+    def read_engine(self):
+        """`mento engine --json` at once, after a choice in the menu (the status lines bring it
+        otherwise)."""
+        res = self.call("engine", "--json")
+        if res.returncode == 0:
+            self.engine = json.loads(res.stdout)
         return self.engine
 
     def transcription(self):
@@ -166,9 +219,16 @@ class Model:
         if choice == self.transcription():
             return True, ""
         ok, msg = self.run("engine", "auto" if choice == "here" else choice)
-        self.refresh_engine(force=True)
+        self.read_engine()
         return ok, msg
 
+    def recent_due(self):
+        return self.recent_at is None or time.monotonic() - self.recent_at > RECENT_TTL
+
     def recent(self):
-        res = self.call("list", "--json", "--limit", str(RECENT))
-        return json.loads(res.stdout) if res.returncode == 0 else []
+        """`mento list`, read again only when due (recent_due)."""
+        if self.recent_due():
+            res = self.call("list", "--json", "--limit", str(RECENT))
+            self.recent_rows = json.loads(res.stdout) if res.returncode == 0 else []
+            self.recent_at = time.monotonic()
+        return self.recent_rows
