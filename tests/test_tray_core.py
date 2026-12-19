@@ -25,7 +25,7 @@ class FakeModel(tray_core.Model):
 
 def test_transcription_choice_follows_the_engine():
     model = FakeModel("whisperx", mistral=True)
-    model.refresh_engine()
+    model.read_engine()
     assert model.transcription() == "here"  # whisperx and local both run on this computer
     assert model.set_transcription("here") == (True, "") and model.calls == [("engine", "--json")]
 
@@ -38,19 +38,9 @@ def test_transcription_choice_follows_the_engine():
 
 def test_mistral_is_greyed_out_without_a_key():
     model = FakeModel("local", mistral=False)
-    model.refresh_engine()
+    model.read_engine()
     assert not model.can_choose("voxtral") and model.can_choose("here")
     assert model.transcription_label("voxtral") == tray_core.NO_MISTRAL
-
-
-def test_engine_is_read_again_only_after_a_while(monkeypatch):
-    model = FakeModel("local", mistral=True)
-    model.refresh_engine()
-    model.refresh_engine()
-    assert len(model.calls) == 1
-    monkeypatch.setattr(tray_core, "ENGINE_TTL", -1)
-    model.refresh_engine()
-    assert len(model.calls) == 2
 
 
 class CliModel(tray_core.Model):
@@ -116,7 +106,7 @@ def test_fetch_with_nothing_to_do_says_nothing():
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the stand-in CLI is a shell script")
-def test_a_missing_cli_is_an_error_not_a_crash(tmp_path):
+def test_a_missing_cli_is_an_error_not_a_crash(tmp_path, monkeypatch):
     """While `uv tool install` replaces mento, the command is gone for a moment: the icon shows
     an error and its next refresh finds it again (an exception would stop the refresh for good)."""
     model = tray_core.Model([str(tmp_path / "mento")])
@@ -124,6 +114,44 @@ def test_a_missing_cli_is_an_error_not_a_crash(tmp_path):
     assert "mento" in model.summary()
     assert model.recent() == []
     cli = tmp_path / "mento"
-    cli.write_text('#!/bin/sh\necho \'{"state": "recording", "id": "r", "elapsed_s": 75}\'\n')
+    cli.write_text('#!/bin/sh\necho \'{"state": "recording", "id": "r", "elapsed_s": 75}\'\nsleep 60\n')
     cli.chmod(0o755)
+    monkeypatch.setattr(tray_core, "WATCH_RETRY", 0)
     assert model.refresh()["state"] == "recording" and model.elapsed() == "01:15"
+    model.stop()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands for the CLI")
+def test_the_status_is_one_process_kept_open(tmp_path, monkeypatch):
+    """`mento status --json --watch` runs once, its lines are read as they come, the engine
+    setting with them; when it ends, the icon shows an error, and a refresh starts it again
+    after WATCH_RETRY seconds."""
+    starts = tmp_path / "starts"
+    cli = tmp_path / "mento"
+    cli.write_text(f'#!/bin/sh\necho "$@" >> {starts}\n'
+                   'for s in 1 2 3; do echo "{\\"state\\": \\"recording\\", \\"id\\": \\"r\\", \\"elapsed_s\\": $s, \\"engine\\": {\\"engine\\": \\"voxtral\\", \\"mistral\\": true}}"; sleep 0.2; done\n'
+                   'echo boom >&2\n')
+    cli.chmod(0o755)
+    model = tray_core.Model([str(cli)])
+    assert model.refresh()["elapsed_s"] == 1
+    assert model.transcription() == "voxtral" and "engine" not in model.state
+    model.watcher.wait(5)
+    import time
+    time.sleep(0.2)  # the thread reads the end
+    assert model.state == {"state": "error", "error": "boom"}
+    assert model.refresh()["state"] == "error"  # not started again at once
+    monkeypatch.setattr(tray_core, "WATCH_RETRY", 0)
+    assert model.refresh()["state"] == "recording"
+    assert starts.read_text().splitlines() == ["status --json --watch"] * 2
+    model.stop()
+
+
+def test_recent_recordings_are_read_again_only_after_a_while_or_a_change(monkeypatch):
+    model = FakeModel("local", False)
+    model.call = lambda *args: (model.calls.append(args), subprocess.CompletedProcess(args, 0, "[]", ""))[1]
+    model.recent()
+    model.recent()
+    assert len(model.calls) == 1
+    model.run("stop")
+    model.recent()
+    assert len(model.calls) == 3

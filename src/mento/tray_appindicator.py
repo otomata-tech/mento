@@ -30,6 +30,7 @@ class Tray:
     def __init__(self, model):
         self.model = model
         self.busy = False
+        self.shown = None  # what the panel shows, pushed again only when it changes
 
         self.indicator = AppIndicator.Indicator.new(
             "mento", "mento-idle",
@@ -56,10 +57,8 @@ class Tray:
         menu.show_all()
         self.indicator.set_menu(menu)
 
-        self.refresh_recent()
         self.tick()
         GLib.timeout_add_seconds(1, self.tick)
-        GLib.timeout_add_seconds(30, self.refresh_recent)
 
     def item(self, label, action):
         it = Gtk.MenuItem(label=label)
@@ -81,7 +80,6 @@ class Tray:
 
     def sync_transcription(self):
         """The radio items follow the setting, whoever changed it (menu, CLI)."""
-        self.model.refresh_engine()
         self.syncing = True  # set_active fires "toggled"
         for choice, it in self.engine_choices.items():
             it.set_label(self.model.transcription_label(choice))
@@ -125,28 +123,34 @@ class Tray:
 
     def refined(self):
         self.update_menu()
-        self.refresh_recent()
         return False
 
     def done(self):
         self.busy = False
         self.tick()
-        self.refresh_recent()
         return False
 
     def tick(self):
+        """Every second, but the panel is told only what changed: each set_* is a D-Bus message
+        to it, and the list of recordings is read only when due (a `mento list` each time)."""
         model = self.model
         model.refresh()
-        self.indicator.set_icon_full(model.icon_name(), model.status)
-        self.indicator.set_label(model.elapsed(), "00:00:00")
-        self.status_item.set_label(model.summary())
-        self.sync_transcription()
+        view = (model.icon_name(), model.elapsed(), model.summary(), repr(model.engine),
+                self.busy, model.refining)
+        if view != self.shown:
+            self.shown = view
+            self.indicator.set_icon_full(model.icon_name(), model.status)
+            self.indicator.set_label(model.elapsed(), "00:00:00")
+            self.status_item.set_label(model.summary())
+            self.sync_transcription()
+            self.update_menu()
+        if model.recent_due():
+            self.refresh_recent()
         warning = model.new_warning()
         if warning:
             subprocess.run(["notify-send", "mento", warning])
         if model.pull_due():
             self.pull()
-        self.update_menu()
         return True
 
     def pull(self):
@@ -156,7 +160,6 @@ class Tray:
             _ok, msg = self.model.pull()
             if msg:
                 subprocess.run(["notify-send", "mento", msg])
-                once(self.refresh_recent)
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -179,13 +182,12 @@ class Tray:
             sub.append(Gtk.MenuItem(label="None", sensitive=False))
         sub.show_all()
         self.recent_item.set_submenu(sub)
-        return True
 
 
 def once(callback):
     """Runs `callback` once in the GTK loop, from a worker thread. GLib runs an idle source
-    again as long as it returns True, and refresh_recent returns True for its 30 s timer:
-    passed as is, it would run `mento list` in a loop."""
+    again as long as it returns True: a callback that returns True for a timer (tick) would
+    otherwise run in a loop."""
     def run():
         callback()
         return False
@@ -207,8 +209,10 @@ def main():
     except BlockingIOError:
         print("mento tray is already running", file=sys.stderr)
         return 0
-    Tray(Model(sys.argv[1:]))
+    model = Model(sys.argv[1:])
+    Tray(model)
     Gtk.main()
+    model.stop()
     return 0
 
 

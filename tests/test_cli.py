@@ -197,3 +197,14 @@ def test_the_cli_loads_without_numpy():
     import sys
     code = "import sys, mento.cli, mento.control, mento.live, mento.transcribe; sys.exit('numpy' in sys.modules)"
     assert subprocess.run([sys.executable, "-c", code]).returncode == 0
+
+
+def test_status_watch_writes_a_line_per_second_until_stdout_is_closed(tmp_path):
+    import subprocess
+    import sys
+    proc = subprocess.Popen([sys.executable, "-m", "mento", "status", "--json", "--watch"],
+                            stdout=subprocess.PIPE, text=True)
+    lines = [json.loads(proc.stdout.readline()) for _ in range(2)]
+    assert all(line["state"] for line in lines)
+    proc.stdout.close()
+    assert proc.wait(5) == 0

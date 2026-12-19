@@ -21,6 +21,7 @@ from .transcript import remote_label, remote_participants
 from .trim import TrimError
 
 REC_HELP = "recording: id (folder name), a unique prefix or part of it, or 'last' (default)"
+WATCH_S = 1  # seconds between two lines of `status --json --watch`
 DATES = "Dates: YYYY-MM-DD or Nd (7d = last 7 days). Times: SS, MM:SS or H:MM:SS."
 
 ERRORS = (library.UsageError, control.ControlError, TranscribeError, TrimError, PushError,
@@ -112,15 +113,37 @@ def cmd_stop(cfg, session, args):
         trim(folder)
 
 
-def cmd_status(cfg, session, args):
+def status_data(session):
     st = session.read()
-    status = session.status()
-    data = {"state": status}
+    data = {"state": session.status()}
     if st:
         data.update(id=Path(st["folder"]).name, path=st["folder"], elapsed_s=session.elapsed(st))
         for key in ("warning", "error"):
             if st.get(key):
                 data[key] = st[key]
+    return data
+
+
+def watch_status(session):
+    """A JSON line per second until stdout is closed, with the engine setting (`mento engine
+    --json`): the panel icon keeps this one process instead of starting `mento status` every
+    second (a tenth of a core) and `mento engine` every 30 s."""
+    while True:
+        try:
+            data = {**status_data(session), "engine": engine_data(Config.load())}
+        except TranscribeError as e:  # TRANSCRIBE_ENGINE unknown: shown, the process goes on
+            data = {"state": "error", "error": str(e)}
+        print(json.dumps(data, ensure_ascii=False), flush=True)
+        time.sleep(WATCH_S)
+
+
+def cmd_status(cfg, session, args):
+    if args.watch:
+        if not args.json:
+            raise library.UsageError("--watch goes with --json")
+        watch_status(session)
+    data = status_data(session)
+    status = data["state"]
     if args.json:
         print(json.dumps(data, ensure_ascii=False))
         return
@@ -129,7 +152,7 @@ def cmd_status(cfg, session, args):
               "interrupted": "✗ Interrupted — the recorder died, run 'mento stop'",
               "failed": "✗ Failed — run 'mento stop'"}
     line = labels[status]
-    if st:
+    if "id" in data:
         line += f": {data['id']} ({fmt(data['elapsed_s'])})"
     print(line)
     for key in ("warning", "error"):
@@ -339,6 +362,11 @@ def cmd_pull(cfg, session, args):
 
 # ── Setup & install ──────────────────────────────────────────────────────────
 
+def engine_data(cfg):
+    return {"engine": resolve_engine(cfg), "setting": cfg.get("TRANSCRIBE_ENGINE") or "auto",
+            "mistral": bool(cfg.get("MISTRAL_API_KEY"))}
+
+
 def cmd_engine(cfg, session, args):
     """Shows or sets the transcription engine (TRANSCRIBE_ENGINE)."""
     if args.name:
@@ -346,8 +374,7 @@ def cmd_engine(cfg, session, args):
             raise TranscribeError("MISTRAL_API_KEY not set: run 'mento setup' first")
         config.store("TRANSCRIBE_ENGINE", "" if args.name == "auto" else args.name)
         cfg = Config.load()
-    data = {"engine": resolve_engine(cfg), "setting": cfg.get("TRANSCRIBE_ENGINE") or "auto",
-            "mistral": bool(cfg.get("MISTRAL_API_KEY"))}
+    data = engine_data(cfg)
     if args.json:
         print(json.dumps(data))
         return
@@ -434,6 +461,7 @@ def build_parser():
                    help="cut the trailing audio after the conversation (original kept)")
     p = add("status", cmd_status, "recording state and duration (pauses excluded)")
     p.add_argument("--json", action="store_true", help='{"state", "id", "path", "elapsed_s", "warning"}')
+    p.add_argument("--watch", action="store_true", help="with --json: a line per second until stdout is closed")
     p = add("live", cmd_live, "live transcript of the recording in progress",
             "Transcribe the recording in progress as it goes, into live.txt in its folder:\n"
             "LOCAL_SPEAKER told apart from the remote side by the mic track; the remote side is\n"
@@ -598,7 +626,8 @@ def main(argv=None):
         return 1
     except KeyboardInterrupt:
         return 130
-    except BrokenPipeError:
+    except BrokenPipeError:  # stdout closed by the reader (`head`, the icon): the documented way out
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         return 0
 
 

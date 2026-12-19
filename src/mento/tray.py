@@ -122,7 +122,6 @@ def run_pystray():
 
     def update(icon):
         model.refresh()
-        model.refresh_engine()
         icon.icon = image(model.icon_name())
         icon.title = f"mento — {model.summary()}"
         warning = model.new_warning()
@@ -166,6 +165,7 @@ def run_pystray():
             time.sleep(1)
 
     icon.run(setup=poll)
+    model.stop()
     return 0
 
 
