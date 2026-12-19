@@ -1,6 +1,7 @@
 """mento command line."""
 
 import argparse
+import errno
 import json
 import os
 import subprocess
@@ -133,7 +134,12 @@ def watch_status(session):
             data = {**status_data(session), "engine": engine_data(Config.load())}
         except TranscribeError as e:  # TRANSCRIBE_ENGINE unknown: shown, the process goes on
             data = {"state": "error", "error": str(e)}
-        print(json.dumps(data, ensure_ascii=False), flush=True)
+        try:
+            print(json.dumps(data, ensure_ascii=False), flush=True)
+        except OSError as e:  # Windows says EINVAL where POSIX says EPIPE when the reader closes
+            if sys.platform == "win32" and e.errno == errno.EINVAL:
+                raise BrokenPipeError(errno.EPIPE, "stdout closed") from e
+            raise
         time.sleep(WATCH_S)
 
 

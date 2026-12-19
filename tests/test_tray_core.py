@@ -155,3 +155,13 @@ def test_recent_recordings_are_read_again_only_after_a_while_or_a_change(monkeyp
     model.run("stop")
     model.recent()
     assert len(model.calls) == 3
+
+
+def test_a_cli_that_cannot_start_says_why_before_its_path():
+    """The menu cuts the error at 80 characters: a long path (macOS temporary folders) must
+    not push the cause out."""
+    model = tray_core.Model(["/" + "x" * 100 + "/mento"])
+    model.refresh()
+    summary = model.summary()
+    assert summary.startswith("Error: mento: ")
+    assert summary.index("(") > len("Error: mento: ")  # the cause, then the path

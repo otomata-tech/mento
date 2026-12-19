@@ -33,6 +33,12 @@ REFINE, REFINING = "Refine transcript", "Refining transcript…"
 PULL_EVERY, PULL_FIRST = 300, 60
 
 
+def not_started(cli, e):
+    """Why the CLI did not start, the cause first: the menu cuts the text at 80 characters, and a
+    long path (macOS temporary folders) would push the cause out."""
+    return f"mento: {e.strerror} ({cli[0]})"
+
+
 def fmt(seconds):
     h, rest = divmod(int(seconds), 3600)
     m, s = divmod(rest, 60)
@@ -60,7 +66,7 @@ class Model:
             return subprocess.run([*self.cli, *args], capture_output=True, text=True,
                                   encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
         except OSError as e:
-            return subprocess.CompletedProcess([*self.cli, *args], 127, "", f"{self.cli[0]}: {e.strerror}")
+            return subprocess.CompletedProcess([*self.cli, *args], 127, "", not_started(self.cli, e))
 
     def refresh(self):
         """The latest line of `mento status --json --watch`: one process kept open, read by a
@@ -79,7 +85,7 @@ class Model:
                                     errors="replace", creationflags=NO_WINDOW)
         except OSError as e:
             self.watcher = None
-            self.state = {"state": "error", "error": f"{self.cli[0]}: {e.strerror}"[:80]}
+            self.state = {"state": "error", "error": not_started(self.cli, e)[:80]}
             return
         self.watcher = proc
         first = threading.Event()
