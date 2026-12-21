@@ -28,6 +28,7 @@ RECENT_TTL = 300
 WATCH_RETRY = 5  # seconds between two starts of `mento status --watch`, when it keeps ending
 # The full transcription of the last recording, diarized: it replaces the live transcript
 REFINE, REFINING = "Refine transcript", "Refining transcript…"
+DICTATING = "Dictating"
 # Meetings recorded in the browser for this computer (`mento pull --auto`): fetched every
 # PULL_EVERY seconds while idle, the first time PULL_FIRST seconds after the icon starts
 PULL_EVERY, PULL_FIRST = 300, 60
@@ -114,8 +115,13 @@ class Model:
     def status(self):
         return self.state["state"]
 
+    def dictating(self):
+        """A dictation records (`mento dictate --listening`), no meeting being recorded: shown
+        like a recording."""
+        return self.status == "idle" and self.state.get("dictating", False)
+
     def icon_name(self):
-        return f"mento-{ICONS[self.status]}"
+        return "mento-recording" if self.dictating() else f"mento-{ICONS[self.status]}"
 
     def elapsed(self):
         return fmt(self.state.get("elapsed_s", 0)) if self.status in ("recording", "paused") else ""
@@ -124,6 +130,8 @@ class Model:
         text = LABELS[self.status]
         if self.status == "error":
             return f"Error: {self.state.get('error', '')}"
+        if self.dictating():
+            return DICTATING
         if "id" in self.state:
             text += f" · {fmt(self.state.get('elapsed_s', 0))} · {self.state['id']}"
         return text
@@ -171,10 +179,11 @@ class Model:
     # ── Web recordings ───────────────────────────────────────────────────────
 
     def pull_due(self):
-        """True once it is time to fetch the web recordings: idle (no recording, nothing being
-        refined, no fetch running) and PULL_EVERY seconds since the last one. The fetch is then
-        marked as running, so the next ticks wait for it: call pull() next."""
-        if self.status != "idle" or self.pulling or self.refining or time.monotonic() < self.pull_at:
+        """True once it is time to fetch the web recordings: idle (no recording or dictation,
+        nothing being refined, no fetch running) and PULL_EVERY seconds since the last one. The
+        fetch is then marked as running, so the next ticks wait for it: call pull() next."""
+        if (self.status != "idle" or self.dictating() or self.pulling or self.refining
+                or time.monotonic() < self.pull_at):
             return False
         self.pulling = True
         return True

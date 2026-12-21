@@ -1,4 +1,7 @@
+import json
+import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -99,3 +102,28 @@ def test_only_a_16k_mono_wav(cfg, state, tmp_path):
 def test_loops_are_cut():
     seg = {"start": 0, "end": 1, "text": "on y va " * 12}
     assert dictate.text_of([seg]) == "on y va"
+
+
+def test_listening_lasts_while_the_recorder_lives(state, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "state_dir", lambda: state)
+    recorder = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        assert cli.main(["dictate", "--listening", str(recorder.pid)]) == 0
+        assert dictate.listening(state)
+        assert cli.main(["status", "--json"]) == 0
+        assert json.loads(capsys.readouterr().out) == {"state": "idle", "dictating": True}
+        recorder.kill()
+        recorder.wait()
+        assert not dictate.listening(state)  # a file left by a recorder that died
+    finally:
+        recorder.kill()
+    assert cli.main(["dictate", "--listening", str(os.getpid())]) == 0 and dictate.listening(state)
+    assert cli.main(["dictate", "--listening", "off"]) == 0 and not dictate.listening(state)
+    assert cli.main(["dictate", "--listening", "off"]) == 0  # already off
+
+
+def test_listening_wants_a_pid_or_off(state, monkeypatch):
+    monkeypatch.setattr(cli, "state_dir", lambda: state)
+    for bad in ("on", "0", "-3"):
+        with pytest.raises(SystemExit):
+            cli.main(["dictate", "--listening", bad])

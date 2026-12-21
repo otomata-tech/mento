@@ -7,6 +7,10 @@ exits after IDLE_S without a request, or on `mento dictate --stop`. `--warm` sta
 without a file: a dictation tool calls it when recording starts, so the model loads while
 the person speaks.
 
+`--listening PID` tells mento that a dictation records, PID being its recorder: `mento status`
+reports it (`dictating`) while that process lives, and the panel icon shows it like a recording.
+`--listening off` when it stops; a file left by a recorder that died is ignored.
+
 Local engines only (whisperx: whisper_worker.py on the GPU; local: in this process), the
 audio never leaves the computer. Server and client talk through multiprocessing.connection
 (a socket in the private state dir, a named pipe on Windows) with a key in that dir.
@@ -171,6 +175,49 @@ class Server:
                 if req.get("op") == "stop":
                     self.runner.close()
                     return 0
+
+
+# ── Listening (shown by `mento status` and the panel icon) ─────────────────────
+
+LISTENING = "dictate-listening.pid"
+
+
+def set_listening(folder, pid):
+    """Marks a dictation as recording, by its recorder's pid; None: it stopped."""
+    path = Path(folder) / LISTENING
+    if pid is None:
+        path.unlink(missing_ok=True)
+    else:
+        path.write_text(str(pid), encoding="utf-8")
+
+
+def listening(folder):
+    """True while the recorder of a dictation marked by set_listening lives."""
+    try:
+        pid = int((Path(folder) / LISTENING).read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return False
+    return alive(pid)
+
+
+def alive(pid):
+    if sys.platform == "win32":  # os.kill(pid, 0) would end the process there
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+        if not handle:
+            return False
+        try:
+            return kernel32.WaitForSingleObject(handle, 0) == 0x102  # WAIT_TIMEOUT: still running
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:  # another user's process
+        return True
+    return True
 
 
 # ── Client ───────────────────────────────────────────────────────────────────

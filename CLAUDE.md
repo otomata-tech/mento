@@ -91,6 +91,11 @@ commande : il amène PyTorch et impose sa version de Python.
   `--warm` le lance d'avance, `--stop` l'arrête, 30 min sans requête l'arrêtent. `multiprocessing.connection`
   (socket du dossier d'état privé, tube nommé sous Windows) avec une clé dans ce dossier ; un seul serveur par
   `flock` (`dictate.lock`). Vocabulaire : MENTO.md global et du dossier courant, puis `--prompt`.
+  `--listening PID|off` (3.11.0, demande d'Alexis du 21/12/2026) : l'outil de dictée dit qu'il enregistre, PID
+  étant son enregistreur (`dictate-listening.pid` du dossier d'état) ; `status --json` porte `dictating: true`
+  tant que ce processus vit (un fichier laissé par un enregistreur mort est ignoré), et l'icône l'affiche comme
+  un enregistrement (« Dictating »), sans relever les réunions web pendant ce temps (GPU). Le script de
+  dictée F8 de kitty l'appelle au début et à la fin de chaque enregistrement.
 - `tray.py` : Linux → `tray_appindicator.py` sous le Python système (PyGObject) ;
   Windows/macOS → pystray. Les deux passent par `tray_core.py` et le CLI. « Refine
   transcript » (`mento refine last`, à l'arrêt) tourne à part des autres actions, avec une
