@@ -95,7 +95,19 @@ def test_web_recordings_are_fetched_when_idle_every_few_minutes(monkeypatch):
     model.refining = True
     assert not model.pull_due()
     model.refining = False
+    model.state = {"state": "idle", "dictating": True}
+    assert not model.pull_due()  # nor during a dictation: both want the GPU
+    model.state = {"state": "idle"}
     assert model.pull_due()
+
+
+def test_a_dictation_shows_like_a_recording():
+    model = CliModel(0)
+    model.state = {"state": "idle", "dictating": True}
+    assert model.icon_name() == "mento-recording" and model.summary() == "Dictating"
+    assert model.visible("start")  # a meeting can still start
+    model.state = {"state": "recording", "id": "point", "elapsed_s": 5, "dictating": True}
+    assert model.summary().startswith("Recording")  # the meeting first
 
 
 def test_fetch_with_nothing_to_do_says_nothing():

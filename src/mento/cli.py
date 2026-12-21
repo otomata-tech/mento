@@ -35,8 +35,20 @@ def fmt(seconds):
 
 # ── Recording ────────────────────────────────────────────────────────────────
 
+def listening_arg(value):
+    if value == "off":
+        return value
+    if value.isdigit() and int(value) > 0:
+        return int(value)
+    raise argparse.ArgumentTypeError("a process id, or off")
+
+
 def cmd_dictate(cfg, session, args):
     """A short WAV transcribed here, its text on stdout (no newline when piped: typed as is)."""
+    if args.listening is not None:
+        dictate.set_listening(session.dir, None if args.listening == "off" else args.listening)
+        if not (args.warm or args.stop or args.file):
+            return
     if args.stop:
         print("stopped" if dictate.stop() else "not running")
         return
@@ -45,7 +57,7 @@ def cmd_dictate(cfg, session, args):
         print(f"ready: {info['engine']} {info['model']}", file=sys.stderr)
         return
     if not args.file:
-        raise library.UsageError("mento dictate FILE.wav (or --warm, --stop)")
+        raise library.UsageError("mento dictate FILE.wav (or --warm, --stop, --listening)")
     text = dictate.dictate(cfg, args.file, prompt=args.prompt, language=args.language,
                            engine=args.engine, model=args.model)
     sys.stdout.write(text + ("\n" if sys.stdout.isatty() else ""))
@@ -122,6 +134,8 @@ def status_data(session):
         for key in ("warning", "error"):
             if st.get(key):
                 data[key] = st[key]
+    if dictate.listening(session.dir):
+        data["dictating"] = True
     return data
 
 
@@ -161,6 +175,8 @@ def cmd_status(cfg, session, args):
     if "id" in data:
         line += f": {data['id']} ({fmt(data['elapsed_s'])})"
     print(line)
+    if data.get("dictating"):
+        print("● Dictating")
     for key in ("warning", "error"):
         if key in data:
             print(f"  ! {data[key]}")
@@ -585,9 +601,12 @@ def build_parser():
             "keeps the model loaded: the first call starts it and waits for the model, the next\n"
             "ones answer in under a second; it exits after 30 minutes without a request.\n"
             "--warm starts it ahead (when the recording starts), --stop stops it (after\n"
-            "changing the engine or model).",
-            epilog="Example:\n  mento dictate --warm & arecord -f S16_LE -r 16000 -c 1 clip.wav\n"
-                   "  mento dictate clip.wav --prompt 'Otomata, mento'")
+            "changing the engine or model). --listening PID says a dictation records (PID: its\n"
+            "recorder), shown by 'mento status' and the panel icon while it lives; --listening\n"
+            "off when it stops.",
+            epilog="Example:\n  arecord -f S16_LE -r 16000 -c 1 clip.wav & mento dictate --warm --listening $!\n"
+                   "  mento dictate clip.wav --prompt 'Otomata, mento'\n"
+                   "  mento dictate --listening off")
     p.add_argument("file", nargs="?", help="16 kHz mono 16-bit WAV")
     p.add_argument("--prompt", help="vocabulary: names, terms, comma-separated")
     p.add_argument("--language", help="language (default: WHISPER_LANGUAGE)")
@@ -596,6 +615,8 @@ def build_parser():
     group = p.add_mutually_exclusive_group()
     group.add_argument("--warm", action="store_true", help="start the server and load the model, no file")
     group.add_argument("--stop", action="store_true", help="stop the server")
+    p.add_argument("--listening", type=listening_arg, metavar="PID|off",
+                   help="a dictation records, PID being its recorder (off: it stopped)")
 
     p = add("engine", cmd_engine, "show or set the transcription engine",
             "Show or set the engine of the live and final transcripts (TRANSCRIBE_ENGINE):\n"
