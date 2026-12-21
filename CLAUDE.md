@@ -153,13 +153,17 @@ commande : il amène PyTorch et impose sa version de Python.
 - Plugin : Claude Code le met en cache **par version** ; toute modification de la skill
   exige d'incrémenter `version` dans `.claude-plugin/plugin.json` (et `pyproject.toml`).
   Valider avec `claude plugin validate .`.
-- Connexion au MCP de mento.cc : pas d'ID client dans `.mcp.json`. Claude Code et claude.ai
-  découvrent auth.mento.cc par les métadonnées de ressource protégée de `https://mento.cc/mcp`
-  et s'y présentent par CIMD (document de métadonnées du client), activé sur Logto.
+- Connexion au MCP de mento.cc : le plugin ne déclare pas de MCP (décision du 21/12/2026) ;
+  le MCP de mento.cc est un connecteur claude.ai (connecteur personnalisé `https://mento.cc/mcp`,
+  découverte d'auth.mento.cc par les métadonnées de ressource protégée et CIMD, sans ID client),
+  que Claude Code reçoit de claude.ai ; un plugin antérieur à 3.12.0 le déclarait
+  (`plugin:mento:mento`), et un profil Claude Code peut en garder l'ancien client OAuth dans
+  `.credentials.json`.
 - `push` et `pull` suivent le contrat de l'API mento (`/api/v1`, Bearer `MENTO_API_TOKEN`,
   erreurs RFC 9457, `PushError.status`) : PUT by-ref idempotent, transcript en text/plain,
   audio par URL S3 signée dans les deux sens (Cloudflare plafonne les corps à 100 Mo).
-  L'en-tête et les minutes sont écrits par l'agent par le MCP de mento.cc ; la synthèse
+  L'en-tête et les minutes sont écrits par l'agent par le connecteur MCP de mento.cc (ajouté
+  sur claude.ai ou via `claude mcp add`), que Claude Code reçoit de son compte ; la synthèse
   va dans la documentation du projet.
 - Release : l'étiquette `vX.Y.Z` doit être la version de `pyproject.toml` (sinon le build
   échoue) ; elle se pose sur master après fusion : `git tag vX.Y.Z <sha> && git push origin
