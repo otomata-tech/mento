@@ -95,9 +95,12 @@ mento refine <rec> --prompt "Acme, URSSAF, DSN, Marie Dupont" --speakers 3 --lan
    `LIVE_PUSH=1`, le transcript y est déjà (à l'arrêt comme après un affinage) ; sinon
    `mento push <rec>` (`--with-audio` pour le mp3), idempotent : le relancer met à jour.
    Une réunion enregistrée depuis le navigateur y est déjà.
-4. **Finaliser la fiche sur mento.cc**, par le serveur MCP `mento` que déclare ce plugin
-   (connexion par le compte mento.cc de l'utilisateur au premier usage, `/mcp`). mento.cc
-   n'écrit rien lui-même : c'est toi qui as le contexte du projet.
+4. **Finaliser la fiche sur mento.cc**, par le connecteur MCP de mento.cc (outils `recording`,
+   `headline`, `minutes`, `share`…), que l'utilisateur ajoute sur claude.ai (Paramètres →
+   Connecteurs → Ajouter un connecteur personnalisé, URL `https://mento.cc/mcp`, connexion par
+   le compte mento.cc). S'il n'est pas là, le dire à l'utilisateur et lui donner cette marche
+   à suivre, sans contournement. mento.cc n'écrit rien lui-même : c'est toi qui as le contexte
+   du projet.
    - **En-tête** : `headline` op=write, `title` = un titre court et parlant (le sujet, pas
      la date ni le nom du dossier ; il s'affiche à la place du titre technique), `summary`
      = quelques lignes tirées du contexte du projet (l'enjeu, ce qui a été décidé, la

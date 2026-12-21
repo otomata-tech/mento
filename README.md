@@ -123,6 +123,13 @@ never silently replaced.
 (`mento push`), record from a phone, and give agents access through its MCP server. The CLI
 works without it.
 
+### MCP
+
+The mento.cc MCP server is a custom connector on claude.ai (Settings → Connectors → Add custom
+connector, URL `https://mento.cc/mcp`, authenticated via your mento.cc account, no client ID
+needed). Claude Code receives it automatically from claude.ai. Without claude.ai, add it to
+Claude Code manually: `claude mcp add --transport http mento https://mento.cc/mcp`
+
 ## Transcripts
 
 On dual-track recordings, the local speaker (`LOCAL_SPEAKER`) is pinned from the mic
