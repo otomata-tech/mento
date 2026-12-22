@@ -15,9 +15,9 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: astral-sh/setup-uv@v6
-      - name: PulseAudio client library (soundcard imports it on Linux)
+      - name: PulseAudio client library (soundcard imports it) and keyboard layouts (keyboard.py)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libpulse0
+        run: sudo apt-get update && sudo apt-get install -y libpulse0 libxkbcommon0 xkb-data
       - run: uv sync --locked
       - run: uv run pytest -q
       - name: Plugin manifest

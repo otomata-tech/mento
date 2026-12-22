@@ -691,7 +691,7 @@ wheels = [
 
 [[package]]
 name = "mento"
-version = "3.16.1"
+version = "3.17.0"
 source = { editable = "." }
 dependencies = [
     { name = "faster-whisper", marker = "platform_machine != 'arm64' or sys_platform != 'darwin'" },

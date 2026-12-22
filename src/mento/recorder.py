@@ -23,7 +23,6 @@ from .library import set_meta
 from .session import Session
 
 SAMPLE_RATE = media.SAMPLE_RATE
-BLOCK = SAMPLE_RATE // 10  # 100 ms
 SILENT_DB = -60.0
 WATCHDOG_S = 120
 TRACKS = ("mic", "system")
@@ -32,9 +31,10 @@ TRACKS = ("mic", "system")
 class Track(threading.Thread):
     """One device captured into <folder>/<name>.pcm while `running` is set."""
 
-    def __init__(self, name, device, folder, running, stopped):
+    def __init__(self, name, device, folder, running, stopped, rate=SAMPLE_RATE):
         super().__init__(name=f"track-{name}", daemon=True)
         self.device = device
+        self.rate = rate
         self.path = Path(folder) / f"{name}.pcm"
         self.running = running
         self.stopped = stopped
@@ -53,10 +53,10 @@ class Track(threading.Thread):
                     self.closed.clear()
                     try:
                         # An explicit blocksize: without it soundcard drops a third of the frames
-                        with self.device.recorder(samplerate=SAMPLE_RATE, channels=1,
-                                                  blocksize=BLOCK) as rec:
+                        with self.device.recorder(samplerate=self.rate, channels=1,
+                                                  blocksize=self.rate // 10) as rec:
                             while self.running.is_set() and not self.stopped.is_set():
-                                block = np.clip(rec.record(numframes=BLOCK)[:, 0], -1.0, 1.0)
+                                block = np.clip(rec.record(numframes=self.rate // 10)[:, 0], -1.0, 1.0)
                                 out.write((block * 32767).astype("<i2").tobytes())
                                 self.opened.set()
                                 rms = float(np.sqrt(np.mean(block ** 2))) if len(block) else 0.0

@@ -9,7 +9,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import __version__, config, context, control, dictate, library, live
+from . import __version__, config, context, control, dictate, dictate_type, keyboard, library, live
 from .config import KEYS, SECRET_KEYS, Config, state_dir
 from .context import ContextError
 from .devices import DeviceError
@@ -26,7 +26,7 @@ WATCH_S = 1  # seconds between two lines of `status --json --watch`
 DATES = "Dates: YYYY-MM-DD or Nd (7d = last 7 days). Times: SS, MM:SS or H:MM:SS."
 
 ERRORS = (library.UsageError, control.ControlError, TranscribeError, TrimError, PushError,
-          MediaError, DeviceError, LiveError, ContextError, dictate.DictateError)
+          MediaError, DeviceError, LiveError, ContextError, dictate.DictateError, keyboard.KeyboardError)
 
 
 def fmt(seconds):
@@ -45,6 +45,13 @@ def listening_arg(value):
 
 def cmd_dictate(cfg, session, args):
     """A short WAV transcribed here, its text on stdout (no newline when piped: typed as is)."""
+    if args.type:
+        if args.file or args.listening is not None:
+            raise library.UsageError("--type records the microphone: no file, no --listening")
+        started = dictate_type.toggle(cfg, prompt=args.prompt, language=args.language,
+                                      engine=args.engine, model=args.model)
+        print("● Dictating: same command to stop" if started else "■ Dictation stopped")
+        return
     if args.listening is not None:
         dictate.set_listening(session.dir, None if args.listening == "off" else args.listening)
         if not (args.warm or args.stop or args.file):
@@ -57,7 +64,7 @@ def cmd_dictate(cfg, session, args):
         print(f"ready: {info['engine']} {info['model']}", file=sys.stderr)
         return
     if not args.file:
-        raise library.UsageError("mento dictate FILE.wav (or --warm, --stop, --listening)")
+        raise library.UsageError("mento dictate FILE.wav (or --type, --warm, --stop, --listening)")
     text = dictate.dictate(cfg, args.file, prompt=args.prompt, language=args.language,
                            engine=args.engine, model=args.model)
     sys.stdout.write(text + ("\n" if sys.stdout.isatty() else ""))
@@ -737,8 +744,12 @@ def build_parser():
                    help="for the panel icon: silent when there is nothing to do, no token or a recording "
                         "in progress")
 
-    p = add("dictate", cmd_dictate, "transcribe a short WAV here, text on stdout (dictation)",
-            "Transcribe a short 16 kHz mono 16-bit WAV on this computer (engine whisperx or local,\n"
+    p = add("dictate", cmd_dictate, "dictate into the active field (--type), or transcribe a short WAV",
+            "--type, bound to a keyboard shortcut, dictates into the active field of the desktop\n"
+            "(Linux, with ydotool: see Dictation in the README): the first call starts, the text\n"
+            "is typed and corrected while you speak; the next call stops and types the final text.\n"
+            "Keep the focus in the field meanwhile. Enter is never pressed.\n\n"
+            "With a file: transcribe a short 16 kHz mono 16-bit WAV on this computer (engine whisperx or local,\n"
             "never voxtral) and print its text, without a newline when piped. The vocabulary is\n"
             "that of the MENTO.md files (global, then the current dir's) and --prompt. A server\n"
             "keeps the model loaded: the first call starts it and waits for the model, the next\n"
@@ -747,7 +758,7 @@ def build_parser():
             "changing the engine or model). --listening PID says a dictation records (PID: its\n"
             "recorder), shown by 'mento status' and the panel icon while it lives; --listening\n"
             "off when it stops.",
-            epilog="Example:\n  arecord -f S16_LE -r 16000 -c 1 clip.wav & mento dictate --warm --listening $!\n"
+            epilog="Example:\n  mento dictate --type\n  arecord -f S16_LE -r 16000 -c 1 clip.wav & mento dictate --warm --listening $!\n"
                    "  mento dictate clip.wav --prompt 'Otomata, mento'\n"
                    "  mento dictate --listening off")
     p.add_argument("file", nargs="?", help="16 kHz mono 16-bit WAV")
@@ -756,6 +767,8 @@ def build_parser():
     p.add_argument("--engine", choices=("whisperx", "local"), help="engine (default: TRANSCRIBE_ENGINE)")
     p.add_argument("--model", help="model (default: LIVE_MODEL or LOCAL_MODEL)")
     group = p.add_mutually_exclusive_group()
+    group.add_argument("--type", action="store_true",
+                       help="start dictating into the active field, or stop (Linux)")
     group.add_argument("--warm", action="store_true", help="start the server and load the model, no file")
     group.add_argument("--stop", action="store_true", help="stop the server")
     p.add_argument("--listening", type=listening_arg, metavar="PID|off",
