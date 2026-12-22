@@ -140,6 +140,9 @@ commande : il amène PyTorch et impose sa version de Python.
   cœur et un portable à 91 °C. numpy n'est donc importé que dans les fonctions qui traitent l'audio (`live`,
   `local_whisper`, `control.stop`), test `test_the_cli_loads_without_numpy`. Un rappel passé à `GLib.idle_add`
   doit rendre False (`once`), sinon GLib le relance en boucle.
+- Fichiers d'état (`state.json`, `live.json`, `control`) : écrits et lus par `atomic.py` seulement. Sous Windows, un
+  fichier ouvert ailleurs ne se remplace pas (`PermissionError`) : l'icône lisait, l'enregistreur s'arrêtait en
+  « failed » ; réessayé 2 s au plus (`test_session.py`, qui échoue sans cela sous Windows).
 - soundcard perd un tiers des trames sans `blocksize` explicite au `recorder()`.
 - soundcard (Pulse) nomme son client d'après `sys.argv[1]` et plante sans ; et il lui
   faut le vrai `XDG_RUNTIME_DIR` (ne pas le surcharger en test).
