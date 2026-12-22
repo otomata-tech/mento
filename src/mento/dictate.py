@@ -9,7 +9,7 @@ without a file: a dictation tool calls it when recording starts, so the model lo
 the person speaks.
 
 `--listening PID` tells mento that a dictation records, PID being its recorder: `mento status`
-reports it (`dictating`) while that process lives, and the panel icon shows it like a recording.
+reports it (`dictating`) while that process lives, and the panel icon shows it with a microphone.
 `--listening off` when it stops; a file left by a recorder that died is ignored.
 
 Local engines only (whisperx: whisper_worker.py on the GPU; local: in this process), the

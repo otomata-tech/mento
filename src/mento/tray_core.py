@@ -119,12 +119,11 @@ class Model:
         return self.state["state"]
 
     def dictating(self):
-        """A dictation records (`mento dictate --listening`), no meeting being recorded: shown
-        like a recording."""
+        """A dictation records (`mento dictate --listening`), no meeting being recorded."""
         return self.status == "idle" and self.state.get("dictating", False)
 
     def icon_name(self):
-        return "mento-recording" if self.dictating() else f"mento-{ICONS[self.status]}"
+        return "mento-dictating" if self.dictating() else f"mento-{ICONS[self.status]}"
 
     def elapsed(self):
         return fmt(self.state.get("elapsed_s", 0)) if self.status in ("recording", "paused") else ""
