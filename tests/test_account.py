@@ -10,7 +10,8 @@ from mento.push import PushError
 class Server:
     """mento.cc's device links and poste-config: `answers` are the polls' replies, in turn."""
 
-    def __init__(self, answers=(), settings=None, vocabulary="", tokens=("mento_pat_old",)):
+    def __init__(self, answers=(), settings=None, vocabulary="", tokens=("mento_pat_old",), secrets=None):
+        self.secrets, self.keyless = dict(secrets or {}), False
         self.answers, self.tokens = list(answers), set(tokens)
         self.settings, self.vocabulary = dict(settings or {}), vocabulary
         self.posted, self.puts, self.polls = [], [], 0
@@ -41,6 +42,13 @@ class Server:
             return problem(401, "unauthorized")
         if path == "/me":
             return httpx.Response(200, json={"owner_id": "u1", "email": "camille@acme.fr"})
+        if path.startswith("/me/poste-secrets"):
+            if self.keyless:
+                return problem(503, None)
+            if request.method == "PUT":
+                self.secrets[path.rsplit("/", 1)[1]] = json.loads(request.content)["value"]
+                return httpx.Response(200, json={"set": True})
+            return httpx.Response(200, json={"secrets": {"HF_TOKEN": None, "MISTRAL_API_KEY": None, **self.secrets}})
         if request.method == "PUT":
             self.puts.append(json.loads(request.content))
             self.settings, self.vocabulary = self.puts[-1]["settings"], self.puts[-1]["vocabulary"]
@@ -135,12 +143,16 @@ def test_a_connected_computer_gives_its_settings_to_an_empty_account(poste, caps
     config.write({"MENTO_API_TOKEN": "mento_pat_old", "LOCAL_SPEAKER": "Camille", "HF_TOKEN": "hf_x",
                   "TRANSCRIBE_ENGINE": "whisperx", "RECORDINGS_DIR": "/data/rec"})
     server = Server()
-    assert poste(server, "login") == 0
+    assert poste(server, "login", answers=[""]) == 0
     assert not server.posted and "camille@acme.fr" in capsys.readouterr().out
     # neither a secret nor what depends on the computer
     assert server.puts == [{"settings": {"LOCAL_SPEAKER": "Camille"}, "vocabulary": "# Vocabulaire\nClaude, Oto"}]
+    assert server.secrets == {}  # not without a yes
+
+    config.store("HF_TOKEN", "")
+    capsys.readouterr()
     assert poste(server, "login") == 0
-    assert "Same settings" in capsys.readouterr().out and len(server.puts) == 1
+    assert "Nothing to change" in capsys.readouterr().out and len(server.puts) == 1
 
 
 @pytest.mark.parametrize("answers, here, there", [
@@ -188,9 +200,12 @@ def test_setup_keeps_on_the_account_what_was_just_set(poste, capsys):
     config.write({"MENTO_API_TOKEN": "mento_pat_old", "LIVE_PUSH": "1"})
     server = Server(settings={"WHISPER_LANGUAGE": "en"}, vocabulary="Acme")
     typed = {"LOCAL_SPEAKER": "Camille", "HF_TOKEN": "hf_x"}
-    assert poste(server, "setup", answers=[typed.get(k, "") for k in config.KEYS]) == 0
+    answers = [typed.get(k, "") for k in config.KEYS]
+    assert poste(server, "setup", answers=[*answers, "n"]) == 0
     assert server.puts == [{"settings": {"WHISPER_LANGUAGE": "en", "LOCAL_SPEAKER": "Camille"}, "vocabulary": "Acme"}]
-    assert config.stored()["HF_TOKEN"] == "hf_x"
+    assert config.stored()["HF_TOKEN"] == "hf_x" and server.secrets == {}  # answered no
+    assert poste(server, "setup", answers=[*answers, "y"]) == 0
+    assert server.secrets == {"HF_TOKEN": "hf_x"}
 
     server.tokens.clear()  # the account does not answer: saved here, and said
     assert poste(server, "setup", answers=["", "Camille R", *[""] * len(config.KEYS)]) == 1
@@ -213,3 +228,50 @@ def test_no_browser_is_opened_through_ssh(monkeypatch):
     assert cli.has_browser()
     monkeypatch.setenv("SSH_CONNECTION", "1.2.3.4 5 6.7.8.9 22")
     assert not cli.has_browser()
+
+
+# ── Keys of other services ───────────────────────────────────────────────────
+
+HF, HF_OLD = "hf_abcdefghijklmnopqrst", "hf_ABCDEFGHIJKLMNOPQRST"
+
+
+def test_a_new_computer_takes_the_keys_of_the_account(poste, capsys):
+    server = Server(["granted"], secrets={"HF_TOKEN": HF})
+    assert poste(server, "login") == 0
+    assert config.stored()["HF_TOKEN"] == HF and "MISTRAL_API_KEY" not in config.stored()
+    out = capsys.readouterr().out
+    assert "Taken from your account: HF_TOKEN" in out and HF not in out
+
+
+def test_a_key_goes_to_the_account_on_a_yes(poste, monkeypatch, capsys):
+    config.write({"MENTO_API_TOKEN": "mento_pat_old", "HF_TOKEN": HF})
+    server = Server()
+    assert poste(server, "login", "--force") == 0 and server.secrets == {}  # nobody said yes
+    with monkeypatch.context() as m:
+        m.setattr(cli.sys.stdin, "isatty", lambda: False, raising=False)
+        assert poste(server, "login") == 0 and server.secrets == {}
+    assert poste(server, "login", answers=["y"]) == 0 and server.secrets == {"HF_TOKEN": HF}
+    assert HF not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("args, answers, here, there", [
+    ((), ["a"], HF, HF), ((), ["c"], HF_OLD, HF_OLD), ((), [""], HF_OLD, HF), (("--force",), [], HF, HF)])
+def test_a_different_key_is_asked(poste, capsys, args, answers, here, there):
+    config.write({"MENTO_API_TOKEN": "mento_pat_old", "HF_TOKEN": HF_OLD})
+    server = Server(secrets={"HF_TOKEN": HF}, vocabulary="# Vocabulaire\nClaude, Oto")
+    assert poste(server, "login", *args, answers=answers) == 0
+    assert (config.stored()["HF_TOKEN"], server.secrets["HF_TOKEN"]) == (here, there)
+    out = capsys.readouterr().out
+    assert HF not in out and HF_OLD not in out
+
+
+def test_a_server_that_keeps_no_key_does_not_stop_the_login(poste, capsys):
+    server = Server(["granted"], {"LOCAL_SPEAKER": "Camille"})
+    server.keyless = True
+    assert poste(server, "login") == 0
+    assert "does not keep keys" in capsys.readouterr().out
+    assert config.stored() == {"MENTO_API_TOKEN": "mento_pat_new", "LOCAL_SPEAKER": "Camille"}
+
+
+def test_a_short_key_is_not_shown_by_setup():
+    assert cli.masked("hf_x") == "…" and cli.masked("") == "" and cli.masked(HF) == "hf_abc…qrst"

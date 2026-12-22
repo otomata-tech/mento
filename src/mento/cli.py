@@ -407,7 +407,7 @@ def cmd_engine(cfg, session, args):
 
 def cmd_login(cfg, session, args):
     """Connects this computer to a mento.cc account, then compares their settings."""
-    from .account import Account, poste_name
+    from .account import Account, NoSecrets, poste_name
     account = Account(cfg.get("MENTO_API_URL"), cfg.get("MENTO_API_TOKEN"))
     me = None if args.poste else account.me()
     if me:
@@ -419,15 +419,27 @@ def cmd_login(cfg, session, args):
         print(f"✓ Connected to mento.cc: token “{granted['name']}”, listed on https://me.mento.cc/jetons")
         if os.environ.get("MENTO_API_TOKEN"):
             print("! MENTO_API_TOKEN is set in the environment, which overrides the config file")
-    taken, sent, left = account.sync(lambda *difference: choose_setting(args.force, *difference))
+    settings = account.sync(lambda *difference: choose_setting(args.force, *difference))
+    report(args.force, *settings)
+    try:
+        keys = account.sync_secrets(lambda *difference: choose_secret(args.force, *difference))
+    except NoSecrets as e:
+        keys = ()
+        print(f"! {', '.join(config.ACCOUNT_SECRETS)}: {e}, they stay on each computer")
+    else:
+        report(args.force, *keys)
+    if not any((*settings, *keys)):
+        print("✓ Nothing to change here nor on your account")
+
+
+def report(force, taken, sent, left):
+    """What a comparison with the account did."""
     for names, what in ((taken, "✓ Taken from your account: "), (sent, "✓ Now on your account: "),
-                        (left, "! Different here and on your account, left as they are: ")):
+                        (left, "! Not the same here and on your account, left as they are: ")):
         if names:
             print(what + ", ".join(names))
-    if left:
-        print("  'mento login' asks again, 'mento login --force' takes the account's")
-    if not (taken or sent or left):
-        print("✓ Same settings here and on your account")
+    if left and not force:
+        print("  'mento login' asks again, 'mento login --force' takes what the account has")
 
 
 def show_link(request):
@@ -463,6 +475,24 @@ def choose_setting(force, name, here, there):
     return {"a": "account", "c": "here"}.get(answer[:1])
 
 
+def choose_secret(force, name, here, there):
+    """The same for a key, never printed whole; it goes to the account only on a yes."""
+    if there is not None:
+        return choose_setting(force, name, masked(here), masked(there))
+    print(f"{name} is on this computer, not on your account")
+    if force or not sys.stdin.isatty():
+        return None
+    return "here" if yes(f"Keep {name} on your account, encrypted, for your other computers?") else None
+
+
+def yes(question):
+    return input(f"{question} [y/N]: ").strip().lower() in ("y", "yes", "o", "oui")
+
+
+def masked(secret):
+    return f"{secret[:6]}…{secret[-4:]}" if len(secret) > 14 else "…" if secret else ""
+
+
 def terms_shown(terms, most=12):
     more = f"… ({len(terms) - most} more)" if len(terms) > most else ""
     return ", ".join(terms[:most]) + more if terms else "—"
@@ -473,21 +503,32 @@ def cmd_setup(cfg, session, args):
     changed = {}
     for key, label in KEYS.items():
         current = cfg.get(key)
-        shown = current
-        if key in SECRET_KEYS and len(current) > 14:
-            shown = f"{current[:6]}…{current[-4:]}"
+        shown = masked(current) if key in SECRET_KEYS else current
         value = input(f"{label} [{shown}]: ").strip()
         if value:
             cfg.values[key] = changed[key] = value
     print(f"\n✓ Saved to {cfg.save()}")
-    shared = {k: v for k, v in changed.items() if k in config.ACCOUNT_KEYS}
-    if shared and cfg.get("MENTO_API_TOKEN"):
-        from .account import Account
-        try:
-            Account(cfg.get("MENTO_API_URL"), cfg.get("MENTO_API_TOKEN")).keep(shared)
-        except PushError as e:
-            raise PushError(f"saved here, not on your mento.cc account: {e} — 'mento login' retries") from e
-        print("✓ On your mento.cc account too: " + ", ".join(shared))
+    if cfg.get("MENTO_API_TOKEN"):
+        share(cfg, changed)
+
+
+def share(cfg, changed):
+    """Keeps on the account what setup just changed: the settings, and the keys on a yes."""
+    from .account import Account
+    settings = {k: v for k, v in changed.items() if k in config.ACCOUNT_KEYS}
+    secrets = {k: v for k, v in changed.items() if k in config.ACCOUNT_SECRETS}
+    if secrets and not yes(f"Keep {', '.join(secrets)} on your mento.cc account too, encrypted?"):
+        secrets = {}
+    if not (settings or secrets):
+        return
+    account = Account(cfg.get("MENTO_API_URL"), cfg.get("MENTO_API_TOKEN"))
+    try:
+        if settings:
+            account.keep(settings)
+        account.keep_secrets(secrets)
+    except PushError as e:
+        raise PushError(f"saved here, not on your mento.cc account: {e} — 'mento login' retries") from e
+    print("✓ On your mento.cc account too: " + ", ".join([*settings, *secrets]))
 
 
 def cmd_install(cfg, session, args):
@@ -704,7 +745,8 @@ def build_parser():
             "settings then follow you from one computer to the next: your name, the language, the\n"
             "live settings and the vocabulary (the global MENTO.md). What this computer lacks comes\n"
             "from the account, what the account lacks is kept there, and a difference is asked.\n"
-            "The folder, the engine, its models and the other tokens stay on each computer.\n"
+            "HF_TOKEN and MISTRAL_API_KEY go there too, encrypted, only if you say so.\n"
+            "The folder, the engine and its models stay on each computer.\n"
             "Already connected: only the settings are compared.",
             epilog="Example:\n  mento login --poste bureau")
     p.add_argument("--poste", metavar="NAME",
