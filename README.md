@@ -164,7 +164,7 @@ back from `audio.mp3`), then `live.txt` is written as `transcript.txt` — the s
 end — and `meta.json` says so (`transcription.source`: `live`, with its engine, model and
 participants). `mento stop` waits for it, 10 minutes at most, and says so when the live
 transcript failed or is not done. With `LIVE_PUSH=1`, the transcript is sent to mento.cc
-right away (as `mento push`, without the audio): the meeting is complete online with no
+right away with its audio (as `mento push`): the meeting is complete online with no
 other step; a failed send is reported, the local transcript stays, `mento push` retries.
 
 The live transcript is only as good as the context it gets while it runs: give the
