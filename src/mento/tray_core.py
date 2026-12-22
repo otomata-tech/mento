@@ -32,6 +32,10 @@ DICTATING = "Dictating"
 # Meetings recorded in the browser for this computer (`mento pull --auto`): fetched every
 # PULL_EVERY seconds while idle, the first time PULL_FIRST seconds after the icon starts
 PULL_EVERY, PULL_FIRST = 300, 60
+# Finished meetings, once this computer is connected to mento.cc (`mento auto-push`)
+SENDING = ((True, "Send to mento.cc (transcript and audio)"), (False, "Keep on this computer"))
+ASK_SENDING = ("Send your finished meetings (transcript and audio) to your mento.cc account by themselves? "
+               "Choose in this icon's menu: Finished meetings.")
 PUSH_EVERY = 300  # seconds between two tries to send the meetings mento.cc lacks (`to_send`)
 
 
@@ -60,6 +64,8 @@ class Model:
         self.refining = False
         self.pulling = False
         self.pull_at = time.monotonic() + PULL_FIRST
+        self.auto_push = {"connected": False, "on": False, "asked": False}
+        self.sending_asked = False
         self.pushing = False
         self.push_at = time.monotonic() + PULL_FIRST
         self.requested = None  # the last recording asked for remotely that was started
@@ -102,6 +108,7 @@ class Model:
         for line in proc.stdout:
             state = json.loads(line)
             self.engine = state.pop("engine", self.engine)
+            self.auto_push = state.pop("auto_push", self.auto_push)
             self.request = state.pop("start_requested", None)
             if (state["state"], state.get("id")) != (self.state["state"], self.state.get("id")):
                 self.recent_at = None
@@ -210,6 +217,26 @@ class Model:
         return res.returncode == 0, (lines[-1] if lines else None)
 
     # ── Meetings mento.cc lacks ──────────────────────────────────────────────
+
+    def sending(self):
+        """The checked choice of SENDING."""
+        return self.auto_push["on"]
+
+    def set_sending(self, on):
+        """(ok, message). "Keep" is written too when nothing was sent yet: it answers the question."""
+        if self.auto_push["asked"] and on == self.sending():
+            return True, ""
+        ok, msg = self.run("auto-push", "on" if on else "off")
+        if ok:
+            self.auto_push = {**self.auto_push, "on": on, "asked": True}
+        return ok, msg
+
+    def ask_sending(self):
+        """The question to notify, once per icon, while this connected computer has not answered."""
+        if self.sending_asked or not self.auto_push["connected"] or self.auto_push["asked"]:
+            return None
+        self.sending_asked = True
+        return ASK_SENDING
 
     def push_due(self):
         """True when finished meetings wait to be sent, nothing records and the last try is

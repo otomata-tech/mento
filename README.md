@@ -171,8 +171,9 @@ end — and `meta.json` says so (`transcription.source`: `live`, with its engine
 participants). `mento stop` waits for it, 10 minutes at most, and says so when the live
 transcript failed or is not done. With `AUTO_PUSH=1`, the finished meeting
 is sent to mento.cc right away, transcript and audio (as `mento push`): it is complete online with
-no other step. `AUTO_PUSH=0` keeps it here until `mento push`; left empty, it follows `LIVE_PUSH`,
-which only concerns the lines sent during the meeting. A failed send is reported, and the panel
+no other step. `mento login` asks it, for each computer; the panel icon (*Finished meetings*) or
+`mento auto-push on|off` changes it. Off, a meeting stays here until `mento push`. `LIVE_PUSH` only
+concerns the lines sent during the meeting; a computer not asked yet follows it. A failed send is reported, and the panel
 icon sends the meeting again every 5 minutes, outside recordings, until it is there; `mento status`
 shows what waits, `mento push --pending` sends it at once.
 
@@ -234,7 +235,7 @@ Settings → Keyboard → Custom Shortcuts, with the full path of the command (`
 
 `mento login` shows a code and opens a page of mento.cc, where you accept this computer: no
 token to copy. What describes you then follows the account from one computer to the next: your
-name in transcripts, the language, the live and sending settings (`LIVE`, `LIVE_PUSH`, `AUTO_PUSH`), the Voxtral model
+name in transcripts, the language, the live settings (`LIVE`, `LIVE_PUSH`), the Voxtral model
 and the vocabulary (the global `MENTO.md`). A new computer takes them back; a setting both sides
 hold with different values is asked, and nothing is overwritten without a yes or `--force`.
 `HF_TOKEN` and `MISTRAL_API_KEY` can follow too: mento.cc keeps them encrypted, and one is sent
@@ -302,6 +303,7 @@ Every read command takes `--json`; every command takes `--help`.
 | `pull [--auto]` | Transcribe here the meetings recorded in the browser for this computer, and send them back |
 | `dictate --type` | Dictate into the active field; again to stop (Linux, see [Dictation](#dictation)) |
 | `dictate FILE.wav [--prompt TERMS]` / `--warm` / `--stop` | Dictation: a short 16 kHz mono WAV transcribed here (whisperx or local, never sent away), its text on stdout, no newline when piped. A server keeps the model loaded (first call: a few seconds, then under one; exits after 30 min idle); `--warm` loads it ahead, when recording starts |
+| `auto-push [on\|off]` | Finished meetings go to mento.cc by themselves, transcript and audio, or stay here |
 | `engine [auto\|local\|whisperx\|voxtral]` | Show or set the transcription engine |
 | `login [--poste NAME] [--force]` | Connect this computer to your mento.cc account from the browser, and compare their settings |
 | `setup` / `install [--uninstall]` | Settings; desktop integration and Claude plugin |

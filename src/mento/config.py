@@ -33,8 +33,7 @@ KEYS = {
 SECRET_KEYS = {"HF_TOKEN", "MISTRAL_API_KEY", "MENTO_API_TOKEN"}
 # Kept on the mento.cc account too, for the next computer ('mento login'): what describes the
 # person, not the computer (folder, engine, models that fit its GPU) nor a secret
-ACCOUNT_KEYS = ("LOCAL_SPEAKER", "WHISPER_LANGUAGE", "VOXTRAL_MODEL", "LIVE", "LIVE_PUSH",
-                "AUTO_PUSH")
+ACCOUNT_KEYS = ("LOCAL_SPEAKER", "WHISPER_LANGUAGE", "VOXTRAL_MODEL", "LIVE", "LIVE_PUSH")
 # Kept there too, apart and encrypted, only when the person says so
 ACCOUNT_SECRETS = ("HF_TOKEN", "MISTRAL_API_KEY")
 # Tuning knobs read from the environment or the file, not asked by setup
@@ -57,7 +56,8 @@ DEFAULTS = {
     "LIVE_MODEL": "large-v3-turbo",  # whisperx live: 2x faster than large-v3 on short pieces
     "LIVE_PUSH": "0",  # 1 = the live transcript is also sent to mento.cc, during the meeting
     # 1 = a finished meeting is sent to mento.cc, transcript and audio; 0 = only by 'mento push';
-    # empty = as LIVE_PUSH
+    # empty = never asked on this computer (cli.ask_auto_push), as LIVE_PUSH meanwhile. Not shared
+    # with the account: each computer is asked
     "AUTO_PUSH": "",
     "MENTO_API_URL": "https://mento.cc/api/v1",
 }

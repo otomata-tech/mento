@@ -64,7 +64,7 @@ def run_pystray():
     from PIL import Image
 
     from .cli import open_path
-    from .tray_core import TRANSCRIPTION, Model
+    from .tray_core import SENDING, TRANSCRIPTION, Model
 
     if not single_instance():
         print("mento tray is already running", file=sys.stderr)
@@ -113,6 +113,16 @@ def run_pystray():
                                  enabled=lambda _, c=choice: model.can_choose(c), radio=True)
                 for choice, _label in TRANSCRIPTION]
 
+    def choose_sending(on):
+        def run(icon, _item):
+            def work():
+                ok, msg = model.set_sending(on)
+                if not ok:
+                    icon.notify(msg, "mento")
+                icon.update_menu()
+            threading.Thread(target=work, daemon=True).start()
+        return run
+
     def recent_items():
         rows = model.recent()
         if not rows:
@@ -127,6 +137,9 @@ def run_pystray():
         warning = model.new_warning()
         if warning:
             icon.notify(warning, "mento")
+        question = model.ask_sending()
+        if question:
+            icon.notify(question, "mento")
         if model.pull_due():
             tell(icon, model.pull)
         if model.push_due():
@@ -155,6 +168,10 @@ def run_pystray():
                          enabled=lambda _: not model.refining),
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("Transcription", pystray.Menu(transcription_items)),
+        pystray.MenuItem("Finished meetings", pystray.Menu(*(
+            pystray.MenuItem(label, choose_sending(on), radio=True,
+                             checked=lambda _, o=on: model.sending() == o) for on, label in SENDING)),
+            visible=lambda _: model.auto_push["connected"]),
         pystray.MenuItem("Recent recordings", pystray.Menu(recent_items)),
         pystray.MenuItem("Open last recording", action("open")),
         pystray.Menu.SEPARATOR,

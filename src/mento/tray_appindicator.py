@@ -21,7 +21,7 @@ from gi.repository import GLib, Gtk  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from tray_core import REFINE, TRANSCRIPTION, Model  # noqa: E402
+from tray_core import REFINE, SENDING, TRANSCRIPTION, Model  # noqa: E402
 
 ICONS = HERE / "icons"
 
@@ -46,19 +46,52 @@ class Tray:
         self.refine_item.connect("activate", lambda _: self.refine())
         self.engine_item = Gtk.MenuItem(label="Transcription")
         self.engine_choices = self.transcription_menu()
+        self.sending_item = Gtk.MenuItem(label="Finished meetings")
+        self.sending_choices = self.sending_menu()
         self.recent_item = Gtk.MenuItem(label="Recent recordings")
         open_last = self.item("Open last recording", "open")
         quit_item = Gtk.MenuItem(label="Quit icon")
         quit_item.connect("activate", lambda _: Gtk.main_quit())
         for it in (self.status_item, Gtk.SeparatorMenuItem(), *self.actions.values(),
-                   self.refine_item, Gtk.SeparatorMenuItem(), self.engine_item, self.recent_item, open_last,
-                   Gtk.SeparatorMenuItem(), quit_item):
+                   self.refine_item, Gtk.SeparatorMenuItem(), self.engine_item, self.sending_item,
+                   self.recent_item, open_last, Gtk.SeparatorMenuItem(), quit_item):
             menu.append(it)
         menu.show_all()
         self.indicator.set_menu(menu)
 
         self.tick()
         GLib.timeout_add_seconds(1, self.tick)
+
+    def sending_menu(self):
+        sub, group, choices = Gtk.Menu(), None, {}
+        for on, label in SENDING:
+            it = Gtk.RadioMenuItem.new_with_label_from_widget(group, label)
+            group = it
+            # "activate", not "toggled": choosing the one already shown answers the question too
+            it.connect("activate", self.choose_sending, on)
+            sub.append(it)
+            choices[on] = it
+        sub.show_all()
+        self.sending_item.set_submenu(sub)
+        return choices
+
+    def sync_sending(self):
+        self.syncing = True  # set_active fires "activate"
+        self.sending_item.set_visible(self.model.auto_push["connected"])
+        self.sending_choices[self.model.sending()].set_active(True)
+        self.syncing = False
+
+    def choose_sending(self, item, on):
+        if self.syncing or not item.get_active():
+            return
+
+        def work():
+            ok, msg = self.model.set_sending(on)
+            if not ok:
+                subprocess.run(["notify-send", "mento", msg])
+            once(self.sync_sending)
+
+        threading.Thread(target=work, daemon=True).start()
 
     def item(self, label, action):
         it = Gtk.MenuItem(label=label)
@@ -135,7 +168,7 @@ class Tray:
         to it, and the list of recordings is read only when due (a `mento list` each time)."""
         model = self.model
         model.refresh()
-        view = (model.icon_name(), model.elapsed(), model.summary(), repr(model.engine),
+        view = (model.icon_name(), model.elapsed(), model.summary(), repr(model.engine), repr(model.auto_push),
                 self.busy, model.refining)
         if view != self.shown:
             self.shown = view
@@ -143,7 +176,11 @@ class Tray:
             self.indicator.set_label(model.elapsed(), "00:00:00")
             self.status_item.set_label(model.summary())
             self.sync_transcription()
+            self.sync_sending()
             self.update_menu()
+        question = model.ask_sending()
+        if question:
+            subprocess.run(["notify-send", "mento", question])
         if model.recent_due():
             self.refresh_recent()
         warning = model.new_warning()
