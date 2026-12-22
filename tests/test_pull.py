@@ -155,7 +155,7 @@ def test_interrupted_gives_the_recording_back(setup):
 
 
 def test_needs_a_token(cfg):
-    with pytest.raises(PushError, match="MENTO_API_TOKEN"):
+    with pytest.raises(PushError, match="mento login"):
         Puller(cfg)
 
 
@@ -182,7 +182,7 @@ def test_pull_command(cfg, session, monkeypatch, capsys):
     monkeypatch.setattr(cli, "state_dir", lambda: session.dir)
 
     assert cli.main(["pull", "--auto"]) == 0 and capsys.readouterr() == ("", "")  # no token: silent
-    assert cli.main(["pull"]) == 1 and "MENTO_API_TOKEN" in capsys.readouterr().err
+    assert cli.main(["pull"]) == 1 and "mento login" in capsys.readouterr().err
 
     cfg.values["MENTO_API_TOKEN"] = "mento_pat_x"
     server, seen = Server(), []

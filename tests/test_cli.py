@@ -7,7 +7,7 @@ from mento.trim import find_cut
 
 COMMANDS = ["start", "pause", "resume", "stop", "status", "tray", "transcribe", "trim", "list", "show",
             "cat", "search", "path", "rename", "open", "push", "setup", "install", "live", "context", "engine",
-            "refine", "pull"]
+            "refine", "pull", "login"]
 
 
 @pytest.mark.parametrize("command", COMMANDS)

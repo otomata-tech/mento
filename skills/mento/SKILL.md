@@ -18,7 +18,8 @@ morceau unique de ce nom, ou `last`. Toutes les commandes de lecture ont `--json
 
 Si `mento` est introuvable, le CLI n'est pas installé : le dire, avec
 `uv tool install git+https://github.com/otomata-tech/mento` puis
-`mento install` (icône, plugin) et `mento setup` (jetons).
+`mento install` (icône, plugin), `mento login` (compte mento.cc : l'utilisateur accepte le poste
+dans son navigateur, et ses réglages le suivent) et `mento setup` (nom, moteur, autres jetons).
 
 ## Retrouver et lire
 

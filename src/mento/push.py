@@ -22,9 +22,10 @@ DEFAULT_URL = "https://mento.cc/api/v1"
 
 
 class PushError(Exception):
-    def __init__(self, message, status=None):
+    def __init__(self, message, status=None, code=None):
         super().__init__(message)
         self.status = status  # HTTP status of mento.cc's answer, None when it did not answer
+        self.code = code  # the `code` of its problem+json, when it gives one
 
 
 def title_from(folder_name):
@@ -44,13 +45,14 @@ def sha256(path):
 def check(resp, what):
     if resp.is_success:
         return resp
-    detail = resp.text[:300]
+    detail, code = resp.text[:300], None
     if "json" in resp.headers.get("content-type", ""):
         problem = resp.json()
         detail = problem.get("detail") or problem.get("title") or detail
+        code = problem.get("code")
     if resp.status_code == 401:
-        detail = "invalid token — create one on https://me.mento.cc/jetons and run 'mento setup'"
-    raise PushError(f"{what} failed (HTTP {resp.status_code}): {detail}", resp.status_code)
+        detail = "invalid token — run 'mento login'"
+    raise PushError(f"{what} failed (HTTP {resp.status_code}): {detail}", resp.status_code, code)
 
 
 def push(folder, token, base_url=DEFAULT_URL, audio=True, client=None, out=print):
@@ -58,7 +60,7 @@ def push(folder, token, base_url=DEFAULT_URL, audio=True, client=None, out=print
     (decision of 22/12/2026: the audio is on mento.cc by default); returns its id."""
     folder = Path(folder)
     if not token:
-        raise PushError("MENTO_API_TOKEN not set: create a token on https://me.mento.cc/jetons, then 'mento setup'")
+        raise PushError("not connected to mento.cc: run 'mento login'")
     transcript = folder / "transcript.txt"
     if not transcript.exists():
         raise PushError(f"no transcript: {transcript} — run 'mento transcribe' first")
@@ -118,7 +120,7 @@ class LivePush:
 
     def __init__(self, folder, token, base_url=DEFAULT_URL, client=None):
         if not token:
-            raise PushError("LIVE_PUSH=1 but MENTO_API_TOKEN not set: run 'mento setup'")
+            raise PushError("LIVE_PUSH=1 but not connected to mento.cc: run 'mento login'")
         self.folder = Path(folder)
         self.token, self.base_url = token, base_url
         self.auth = {"Authorization": f"Bearer {token}"}
