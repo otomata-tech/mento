@@ -57,6 +57,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import traceback
 import wave
@@ -535,6 +536,24 @@ class Live:
         self.result = self.write_transcript(dual)
         self.write_state("done")
 
+    def beating(self, call):
+        """call() while a thread keeps live.json's heartbeat fresh: sending the mp3 (64 MB for
+        40 minutes) can outlast HEARTBEAT_TIMEOUT, and `mento stop` would take the process for
+        dead."""
+        done = threading.Event()
+
+        def beat():
+            while not done.wait(POLL_S):
+                self.write_state("finishing")
+
+        thread = threading.Thread(target=beat, daemon=True)
+        thread.start()
+        try:
+            return call()
+        finally:
+            done.set()
+            thread.join()
+
     def wait_encoded(self):
         """audio.mp3, once the recorder encoded it and deleted the tracks."""
         audio = self.folder / "audio.mp3"
@@ -571,7 +590,7 @@ class Live:
         result = {"transcript": "written"}
         if self.pusher is not None:
             try:
-                result["sent"] = self.pusher.push_transcript()
+                result["sent"] = self.beating(self.pusher.push_transcript)
             except Exception as e:  # noqa: BLE001 — reported by `mento stop`; `mento push` retries
                 result["send_error"] = f"{e}"
         return result

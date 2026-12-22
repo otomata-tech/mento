@@ -193,6 +193,21 @@ def test_transcript_is_sent_to_mento_cc(cfg, session, recording):
     assert "HTTP 502" in state["send_error"]
 
 
+def test_the_heartbeat_goes_on_while_the_transcript_is_sent(cfg, session, recording, monkeypatch):
+    monkeypatch.setattr(live, "POLL_S", 0.05)
+    lv = live.Live(recording, cfg, engine="voxtral", runner=fake_runner([]), session=session,
+                   pusher=FakePusher())
+    fresh = []
+
+    def slow_send():  # a long mp3 on a slow line
+        start = time.time()
+        time.sleep(0.3)
+        fresh.append(live.read_state(recording)["heartbeat"] > start)
+        return "rec_1"
+
+    assert lv.beating(slow_send) == "rec_1" and fresh == [True]
+
+
 def finished(folder, **state):
     live.write_state(folder, **state)
 
