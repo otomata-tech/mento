@@ -422,16 +422,76 @@ def test_lines_are_pushed_once_and_bring_back_the_page_context(cfg, session, rec
     lv = live.Live(recording, cfg, engine="voxtral", runner=fake_runner(calls), session=session,
                    pusher=pusher)
     lv.transcribe_piece(*lv.next_piece())
-    lv.push(force=True)  # fails: kept for the next send
-    assert lv.push_error and lv.pushed == 0
-    lv.push(force=True)
+    lv.sender.push(force=True)  # fails: kept for the next send
+    assert lv.sender.error and lv.sender.pushed == 0
+    lv.sender.push(force=True)
     lv.transcribe_piece(*lv.next_piece())
-    lv.push("done", force=True)
+    lv.sender.push("done", force=True)
     assert pusher.sent == [(0, ["[00:01] Interlocuteurs: piece 1"], "running"),
                            (1, ["[00:15] Alexis: piece 2"], "done")]
-    assert lv.push_error is None and lv.pushed == 2
+    assert lv.sender.error is None and lv.sender.pushed == 2
     assert calls[1]["vocab"] == "Claude, Oto, Acme"  # context set on the page
     assert live.context.injected(recording) == "Acme"
+
+
+def test_a_silent_server_does_not_stall_the_transcript(cfg, session, recording):
+    """mento.cc that does not answer (hotel Wi-Fi): each call lasts until its timeout."""
+    answers, sent = threading.Event(), []
+
+    class Silent(FakePusher):
+        def send(self, lines, first_seq, status="running"):
+            answers.wait(20)
+            sent.append((list(lines), status))
+            return super().send(lines, first_seq, status)
+
+    calls = []
+    lv = live.Live(recording, cfg, engine="voxtral", runner=fake_runner(calls), session=session,
+                   pusher=Silent())
+    thread = threading.Thread(target=lv.run)
+    thread.start()
+    deadline = time.time() + 10
+    while len(calls) < 2 and time.time() < deadline:
+        time.sleep(0.05)
+    pieces, waiting = len(calls), not sent
+    finalize(recording)
+    session.clear()
+    answers.set()  # the server is back: everything it lacks is sent
+    thread.join(20)
+    assert pieces == 2 and waiting
+    lines = live.live_file(recording).read_text(encoding="utf-8").splitlines()
+    assert [line for batch, _ in sent for line in batch] == lines and sent[-1][1] == "done"
+    assert live.read_state(recording)["sent"] == "rec_1"
+
+
+def test_the_transcript_is_written_before_a_silent_server_answers(cfg, session, recording, monkeypatch):
+    monkeypatch.setattr(live, "LAST_SEND_S", 0.1)
+    answers = threading.Event()
+
+    class Silent(FakePusher):
+        def send(self, *args, **kwargs):
+            answers.wait(20)
+            raise RuntimeError("timed out")
+
+    lv = live.Live(recording, cfg, engine="voxtral", runner=fake_runner([]), session=session, pusher=Silent())
+    finalize(recording)
+    session.clear()
+    thread = threading.Thread(target=lv.run)
+    thread.start()
+    deadline = time.time() + 10
+    while not (recording / "transcript.txt").exists() and time.time() < deadline:
+        time.sleep(0.05)
+    written, state = (recording / "transcript.txt").exists(), live.read_state(recording)
+    answers.set()
+    thread.join(20)
+    assert written and state["status"] == "finishing"
+    assert live.read_state(recording)["status"] == "done"
+
+
+def test_a_line_being_written_is_not_sent(recording):
+    sender = live.Sender(recording, FakePusher())
+    live.live_file(recording).write_text("[00:01] Alexis: Bonjour\n[00:05] Alexis: Je vou", encoding="utf-8")
+    sender.push()
+    assert sender.pusher.sent == [(0, ["[00:01] Alexis: Bonjour"], "running")] and sender.pushed == 1
 
 
 def test_context_injected_before_the_first_send_goes_to_the_page(cfg, session, recording):
@@ -440,7 +500,7 @@ def test_context_injected_before_the_first_send_goes_to_the_page(cfg, session, r
     live.context.inject(recording, "DSN")
     lv = live.Live(recording, cfg, engine="voxtral", runner=fake_runner([]), session=session,
                    pusher=pusher)
-    lv.push(force=True)
+    lv.sender.push(force=True)
     assert pusher.page == "DSN" and live.context.injected(recording) == "DSN"
 
 
@@ -460,10 +520,10 @@ def test_participants_follow_the_page(cfg, session, recording):
     pusher = FakePusher(participants=[])
     lv = live.Live(recording, cfg, engine="voxtral", runner=fake_runner([]), session=session,
                    pusher=pusher)
-    lv.push(force=True)  # declared here, the page is empty: sent to the page
+    lv.sender.push(force=True)  # declared here, the page is empty: sent to the page
     assert pusher.page_participants == ["Camille Roux"]
     pusher.page_participants = ["Jean Martin"]  # changed on the page
-    lv.push(force=True)
+    lv.sender.push(force=True)
     assert live.context.declared(recording) == ["Jean Martin"]
 
 
@@ -472,6 +532,6 @@ def test_participants_are_left_alone_by_an_older_server(cfg, session, recording)
     pusher = FakePusher(participants=None)
     lv = live.Live(recording, cfg, engine="voxtral", runner=fake_runner([]), session=session,
                    pusher=pusher)
-    lv.push(force=True)
-    assert lv.push_error is None and pusher.page_participants is None
+    lv.sender.push(force=True)
+    assert lv.sender.error is None and pusher.page_participants is None
     assert live.context.declared(recording) == ["Camille Roux"]

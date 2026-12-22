@@ -25,9 +25,9 @@ recording's page on mento.cc, which lands in the same context.txt), and the
 participants (declared in meta.json, or a `Participants :` line). It is read
 again before each piece.
 
-With LIVE_PUSH=1, each line is also sent to mento.cc (push.LivePush), where the
-recording's page shows it; a failed send is retried, it never stalls the transcript.
-The page's context and participants fields come back with each send.
+With LIVE_PUSH=1, each line is also sent to mento.cc (live_push.Sender, in its own thread:
+a server that does not answer never stalls the transcript), where the recording's page shows
+it. The page's context and participants fields come back with each send.
 
 Speakers: the mic track tells the local speaker apart from the others, using
 the levels of the whole recording so far (see transcript.classify). Remote
@@ -67,6 +67,7 @@ import httpx
 
 from . import atomic, config, context, local_whisper, media, transcribe
 from .library import set_meta
+from .live_push import Sender, live_file
 from .media import SAMPLE_RATE
 from .session import Session
 from .transcript import REMOTE, classify, clean, fmt_stamp, label, remote_label
@@ -76,7 +77,6 @@ FRAME = SAMPLE_RATE // 10  # 100 ms, the frame of transcript.classify
 # quietest frame between the two marks
 PIECES = {"local": (10, 20), "whisperx": (3, 6), "voxtral": (10, 20)}
 PROMPT_TAIL = 200  # characters of the text already transcribed, given as prompt (Whisper)
-PUSH_EVERY_S = 5  # heartbeat to mento.cc, which also brings back the page's context
 SILENT_DB = -60.0  # a piece without any frame above this is not sent
 POLL_S = 1.0
 RETRY_S = 15
@@ -85,6 +85,7 @@ REQUEST_TIMEOUT = 60
 ACTIVE = ("starting", "recording", "paused")
 ENCODE_TIMEOUT = 1800  # waiting for audio.mp3 after the stop (control.STOP_TIMEOUT)
 FINISH_TRIES = 3  # attempts at a piece after the stop, before giving up
+LAST_SEND_S = 10  # after the stop, how long transcript.txt waits for the page's last changes
 FINISH_TIMEOUT = 600  # how long `mento stop` waits for the live transcript to finish
 
 
@@ -101,10 +102,6 @@ def check_ready(cfg, engine):
         transcribe.check_local()
     else:
         transcribe.whisperx_python()
-
-
-def live_file(folder):
-    return Path(folder) / "live.txt"
 
 
 def read_state(folder):
@@ -294,15 +291,11 @@ class Live:
         self.offset = st.get("offset", 0)  # samples already transcribed
         self.error = None
         self.previous = ""  # end of the text already transcribed
-        self.pusher = pusher
         if pusher is None and cfg.get("LIVE_PUSH") == "1":
             from .push import LivePush
-            self.pusher = LivePush(self.folder, cfg.get("MENTO_API_TOKEN"), cfg.get("MENTO_API_URL"))
-        self.pushed = st.get("pushed", 0)  # lines of live.txt mento.cc has
-        self.push_error = None
-        self.pushed_at = 0.0
-        self.page_context = None  # last context seen on the recording's page
-        self.page_participants = None  # last participants seen on the recording's page
+            pusher = LivePush(self.folder, cfg.get("MENTO_API_TOKEN"), cfg.get("MENTO_API_URL"))
+        self.pushed = st.get("pushed", 0)  # by a previous process
+        self.sender = Sender(self.folder, pusher, self.pushed) if pusher else None
         self.result = {}  # at the end: the transcript written, its id on mento.cc
 
     def make_runner(self):
@@ -398,51 +391,12 @@ class Live:
         if lines:
             with open(live_file(self.folder), "a", encoding="utf-8") as f:
                 f.write("\n".join(lines) + "\n")
+            if self.sender:
+                self.sender.notify()
             if not looped:  # a loop must not reach the next piece through its prompt
                 text = " ".join(line.split(": ", 1)[1] for line in lines)
                 self.previous = (self.previous + " " + text).strip()[-PROMPT_TAIL:]
         self.offset = end
-
-    # ── mento.cc ─────────────────────────────────────────────────────────────
-
-    def push(self, status="running", force=False):
-        """Sends the lines mento.cc lacks; a failure is kept in live.json and retried."""
-        if self.pusher is None:
-            return
-        path = live_file(self.folder)
-        lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
-        if not force and len(lines) == self.pushed and time.time() - self.pushed_at < PUSH_EVERY_S:
-            return
-        try:
-            self.pushed = self.pusher.send(lines[self.pushed:], self.pushed, status)
-            self.sync_context()
-            self.sync_participants()
-            self.push_error = None
-        except Exception as e:  # noqa: BLE001 — the transcript goes on, the lines are sent again
-            self.push_error = f"{type(e).__name__}: {e}"
-        self.pushed_at = time.time()
-
-    def sync_context(self):
-        """The page's context field and `mento context` are one injected context: a change made
-        on the page is written here; at the first send, one injected here goes to the page."""
-        page, local = self.pusher.context, context.injected(self.folder)
-        if self.page_context is None and not page and local:
-            self.pusher.set_context(local)
-        elif page != self.page_context and page != local:
-            context.inject(self.folder, page)
-        self.page_context = self.pusher.context
-
-    def sync_participants(self):
-        """The same for the page's participants field and the participants declared here.
-        None: the server does not know participants yet."""
-        page, local = self.pusher.participants, context.declared(self.folder)
-        if page is None:
-            return
-        if self.page_participants is None and not page and local:
-            self.pusher.set_participants(local)
-        elif page != self.page_participants and page != local:
-            context.declare(self.folder, page)
-        self.page_participants = self.pusher.participants
 
     def lines(self, segments, mic_db, sys_db):
         start_s = self.offset / SAMPLE_RATE
@@ -467,18 +421,21 @@ class Live:
         state = {"status": status, "pid": os.getpid(), "offset": self.offset,
                  "transcribed_s": round(self.offset / SAMPLE_RATE), "engine": self.engine,
                  "model": self.model, "language": self.language or "", "prompt": self.vocab,
-                 "participants": self.participants, "pushed": self.pushed}
+                 "participants": self.participants,
+                 "pushed": self.sender.pushed if self.sender else self.pushed}
         state.update(self.result)
         if self.error:
             state["error"] = self.error
-        if self.push_error:
-            state["push_error"] = self.push_error
+        if self.sender and self.sender.error:
+            state["push_error"] = self.sender.error
         write_state(self.folder, **state)
 
     def run(self):
         try:
             self.loop()
         finally:
+            if self.sender:
+                self.sender.close(done=False)
             if isinstance(self.runner, MODEL_RUNNERS):
                 self.runner.close()
 
@@ -486,10 +443,11 @@ class Live:
         check_ready(self.cfg, self.engine)
         if isinstance(self.runner, MODEL_RUNNERS):
             self.runner.start()
+        if self.sender:
+            self.sender.start()
         retry_at = 0.0
         while self.recording():
             self.write_state("running")
-            self.push()
             piece = self.next_piece() if time.time() >= retry_at else None
             if piece is None:
                 time.sleep(POLL_S)
@@ -514,7 +472,6 @@ class Live:
         pos, failures = 0, 0
         while pos < len(tail[0]):
             self.write_state("finishing")
-            self.push()
             window = [t[pos:pos + self.max_s * SAMPLE_RATE] for t in tail]
             size = len(window[0])
             if pos + size < len(tail[0]):  # more than one piece left: cut at a quiet instant
@@ -532,9 +489,24 @@ class Live:
                 continue
             failures = 0
             pos += size
-        self.push("done", force=True)
-        self.result = self.write_transcript(dual)
+        if self.sender:
+            self.sender.close(done=True)
+            self.sender.join(LAST_SEND_S)
+        self.result = {"transcript": self.write_transcript(dual)}
+        if self.sender:
+            self.result.update(self.beating(self.send_transcript))
         self.write_state("done")
+
+    def send_transcript(self):
+        """transcript.txt and audio.mp3 to mento.cc, unless a transcript made meanwhile was kept
+        ('mento transcribe' sends its own). What was done, for live.json."""
+        self.sender.join()
+        if self.result["transcript"] != "written":
+            return {}
+        try:
+            return {"sent": self.sender.pusher.push_transcript()}
+        except Exception as e:  # noqa: BLE001 — reported by `mento stop`; `mento push` retries
+            return {"send_error": f"{e}"}
 
     def beating(self, call):
         """call() while a thread keeps live.json's heartbeat fresh: sending the mp3 (64 MB for
@@ -567,11 +539,11 @@ class Live:
         return audio
 
     def write_transcript(self, dual):
-        """live.txt as transcript.txt, unless one was made meanwhile ('mento transcribe');
-        then sent to mento.cc with LIVE_PUSH=1. What was done, for live.json."""
+        """live.txt as transcript.txt: "written", or "kept" when one was made meanwhile
+        ('mento transcribe')."""
         target = self.folder / "transcript.txt"
         if target.exists():
-            return {"transcript": "kept"}
+            return "kept"
         path = live_file(self.folder)
         lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
         if not lines:
@@ -587,13 +559,7 @@ class Live:
             "language": self.language or "", "speakers": "", "prompt": self.vocab,
             "dual_track": dual, "participants": self.participants,
         }})
-        result = {"transcript": "written"}
-        if self.pusher is not None:
-            try:
-                result["sent"] = self.beating(self.pusher.push_transcript)
-            except Exception as e:  # noqa: BLE001 — reported by `mento stop`; `mento push` retries
-                result["send_error"] = f"{e}"
-        return result
+        return "written"
 
 
 def main():

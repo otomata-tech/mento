@@ -10,15 +10,18 @@ import datetime as dt
 import json
 import re
 import sys
+import threading
 import unicodedata
 from pathlib import Path
 
+from . import atomic
 from .media import probe
 
 # [mm:ss] or [h:mm:ss]; older transcripts let minutes go past 59
 LINE_RE = re.compile(r"^\[(?:(\d+):)?(\d+):(\d{2})\] (.+?): (.*)$")
 DATE_RE = re.compile(r"^(?:recording_)?(\d{8})(?:_(\d{6}))?")
 SLUG_RE = re.compile(r"^[a-z0-9_]{1,50}$")
+META_LOCK = threading.Lock()
 
 
 class UsageError(Exception):
@@ -42,13 +45,12 @@ def all_recordings(root):
 
 def read_meta(folder):
     path = folder / "meta.json"
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    return json.loads(atomic.read(path)) if path.exists() else {}
 
 
 def set_meta(folder, updates):
-    """Merges updates into meta.json (nested dicts are merged too)."""
-    meta = read_meta(folder)
-
+    """Merges updates into meta.json (nested dicts are merged too). One thread at a time: the
+    live transcript and its sending to mento.cc both write there."""
     def merge(target, source):
         for key, value in source.items():
             if isinstance(value, dict) and isinstance(target.get(key), dict):
@@ -56,15 +58,14 @@ def set_meta(folder, updates):
             else:
                 target[key] = value
 
-    merge(meta, updates)
-    write_meta(folder, meta)
+    with META_LOCK:
+        meta = read_meta(folder)
+        merge(meta, updates)
+        write_meta(folder, meta)
 
 
 def write_meta(folder, meta):
-    path = folder / "meta.json"
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    tmp.replace(path)
+    atomic.write(folder / "meta.json", json.dumps(meta, indent=2, ensure_ascii=False) + "\n")
 
 
 def started_at(folder):

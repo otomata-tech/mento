@@ -49,8 +49,11 @@ commande : il amène PyTorch et impose sa version de Python.
   reçoivent aussi la fin du texte déjà transcrit, sauf celle d'un morceau qui a bouclé.
   Boucles de Whisper (même suite de mots ≥ 3 fois, ≥ 8 mots) coupées à une occurrence par
   `transcript.clean`, au live comme au transcript final (tous moteurs).
-  `LIVE_PUSH=1` : `push.LivePush` envoie les lignes (`POST /recordings/{id}/live`, idempotent par seq) et rapporte le contexte et les
-  participants de la page (`participants` absent = serveur plus ancien, pas de synchro).
+  `LIVE_PUSH=1` : `live_push.Sender`, dans son propre fil, envoie les lignes de `live.txt` que mento.cc n'a pas (`push.LivePush`,
+  `POST /recordings/{id}/live`, idempotent par seq) et rapporte le contexte et les participants de la page (`participants`
+  absent = serveur plus ancien, pas de synchro). Dans la boucle, un serveur muet (30 s d'attente par appel) laissait
+  transcrire 9 s de réunion par minute (mesuré le 21/12/2026) : rien de réseau ne doit y revenir. Au stop, `transcript.txt`
+  n'attend l'envoi que `LAST_SEND_S`.
   Moteur local : `InProcessWhisper`, modèle chargé au démarrage dans le fil de la boucle.
   Moteur whisperx : `whisper_worker.py` tourne sous le Python de l'outil WhisperX
   (`transcribe.whisperx_python`) et garde faster-whisper chargé (il importe
