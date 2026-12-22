@@ -114,8 +114,8 @@ commande : il amène PyTorch et impose sa version de Python.
   `flock` (`dictate.lock`). Vocabulaire : MENTO.md global et du dossier courant, puis `--prompt`.
   `--listening PID|off` (3.11.0, demande d'Alexis du 21/12/2026) : l'outil de dictée dit qu'il enregistre, PID
   étant son enregistreur (`dictate-listening.pid` du dossier d'état) ; `status --json` porte `dictating: true`
-  tant que ce processus vit (un fichier laissé par un enregistreur mort est ignoré), et l'icône l'affiche comme
-  un enregistrement (« Dictating »), sans relever les réunions web pendant ce temps (GPU). Le script de
+  tant que ce processus vit (un fichier laissé par un enregistreur mort est ignoré), et l'icône l'affiche
+  par un micro (« Dictating »), sans relever les réunions web pendant ce temps (GPU). Le script de
   dictée F8 de kitty l'appelle au début et à la fin de chaque enregistrement.
 - `tray.py` : Linux → `tray_appindicator.py` sous le Python système (PyGObject) ;
   Windows/macOS → pystray. Les deux passent par `tray_core.py` et le CLI. « Refine
@@ -138,7 +138,8 @@ commande : il amène PyTorch et impose sa version de Python.
   générées ; sinon essai à blanc de la release). Gelé, `sys.executable` est `mento` : `entry_cli.py` reçoit les
   `-m mento.recorder` / `-m mento.live` de `control.spawn_detached`.
 - `icons/` : copies du logo choisi le 15/12/2026 : états de
-  la barre en SVG (AppIndicator, par nom), PNG et `@2x.png` (pystray) ; `mento.svg` (entrée
+  la barre (choix d'Alexis du 22/12/2026 : gris au repos, blanc sur pastille rouge en réunion, orange en pause,
+  rouge et « ! » interrompu, micro bleu en dictée ; lisibles sur barre claire et sombre) en SVG (AppIndicator, par nom), PNG et `@2x.png` (pystray) ; `mento.svg` (entrée
   de menu Linux), `mento.ico` (raccourcis Windows, exe, installateur) ;
   `packaging/macos/mento.icns` (Mento.app).
 
