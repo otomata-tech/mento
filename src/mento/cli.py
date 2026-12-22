@@ -349,6 +349,7 @@ def cmd_transcribe(cfg, session, args):
                       language=args.language, model=args.model, names=context.parse_names(args.with_),
                       **kwargs)
     print(f"✓ Transcript: {path}")
+    cfg = Config.load()  # the choice may have changed during the transcription
     if "folder" in kwargs and cfg.auto_push:
         from .push import push
         try:
@@ -418,6 +419,9 @@ def cmd_push(cfg, session, args):
     if args.pending:
         if args.rec or args.no_audio:
             raise library.UsageError("--pending goes alone")
+        if not cfg.auto_push:
+            raise library.UsageError("finished meetings are not sent by themselves on this computer "
+                                     "('mento auto-push on'); 'mento push <recording>' sends one")
         sent, failed = push_pending(cfg)
         if not (sent or failed):
             print("Nothing waiting to be sent")

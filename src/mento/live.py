@@ -297,7 +297,6 @@ class Live:
             pusher = LivePush(self.folder, cfg.get("MENTO_API_TOKEN"), cfg.get("MENTO_API_URL"))
         self.pushed = st.get("pushed", 0)  # by a previous process
         self.sender = Sender(self.folder, pusher, self.pushed) if pusher else None
-        self.auto_push = cfg.auto_push
         self.result = {}  # at the end: the transcript written, its id on mento.cc
 
     def make_runner(self):
@@ -507,18 +506,18 @@ class Live:
             self.sender.close(done=True)
             self.sender.join(LAST_SEND_S)
         self.result = {"transcript": self.write_transcript(dual)}
-        if self.auto_push:
-            self.result.update(self.beating(self.send_transcript))
-        elif self.sender:  # the page has the live lines only
-            self.sender.join(LAST_SEND_S)
+        self.result.update(self.beating(self.send_transcript))
         self.write_state("done")
 
     def send_transcript(self):
         """transcript.txt and audio.mp3 to mento.cc, unless a transcript made meanwhile was kept
-        ('mento transcribe' sends its own). What was done, for live.json."""
-        if self.sender:
-            self.sender.join()
-        if self.result["transcript"] != "written":
+        ('mento transcribe' sends its own). What was done, for live.json. The choice is read
+        here, not at the start: changed during the meeting, it holds for that one."""
+        def wanted():
+            return config.Config.load().auto_push
+        if self.sender:  # its last lines; without the rest to send, not waited for long
+            self.sender.join(None if wanted() else LAST_SEND_S)
+        if self.result["transcript"] != "written" or not wanted():
             return {}
         try:
             return {"sent": outbox.deliver(self.folder, self.push_meeting)}

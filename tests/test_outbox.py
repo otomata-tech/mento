@@ -188,3 +188,11 @@ def test_the_copy_left_is_not_a_deleted_meeting(server, tmp_path):
     (folder / "live.json").write_text(json.dumps({"status": "done", "sent": "deleted_copy"}))
     server.add("kept", "20261217_point_acme")
     assert push.push(folder, "t", client=server.client, out=lambda _: None, by_itself=True) == "kept"
+
+
+def test_turned_off_nothing_waiting_is_sent(cfg, online, capsys):
+    set_meta(meeting(cfg.recordings_dir, "20261218_a"), {outbox.KEY: {"since": START, "error": "x"}})
+    cfg.values["AUTO_PUSH"] = "0"
+    assert cli.main(["push", "--pending"]) != 0
+    assert "mento auto-push on" in capsys.readouterr().err
+    assert push.push_pending(cfg) == ([], []) and not online.recs

@@ -188,6 +188,15 @@ def test_refine_sends_the_transcript_with_live_push(cfg, session, monkeypatch, c
     assert cli.main(["refine", "last"]) == 0
     assert sent == [folder] and "✓ Sent to mento.cc: recording rec_1" in capsys.readouterr().out
 
+    def turned_off_meanwhile(c, **kw):
+        cfg.values["AUTO_PUSH"] = "0"
+        return kw["folder"] / "transcript.txt"
+    with monkeypatch.context() as m:
+        m.setattr(cli.Config, "load", lambda: type(cfg)(dict(cfg.values)))
+        m.setattr(transcribe, "transcribe", turned_off_meanwhile)
+        assert cli.main(["refine", "last"]) == 0 and sent == [folder]
+    cfg.values["AUTO_PUSH"] = "1"
+
     def down(*a, **kw):
         raise push.PushError("mento.cc unreachable: ConnectError")
     monkeypatch.setattr(push, "push", down)

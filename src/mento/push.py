@@ -23,6 +23,7 @@ from pathlib import Path
 import httpx
 
 from . import atomic, outbox
+from .config import Config
 from .library import duration, read_meta, set_meta, started_at
 
 DEFAULT_URL = "https://mento.cc/api/v1"
@@ -157,6 +158,8 @@ def push_pending(cfg, out=print):
     first, (name, error) of the others. Stops at an answer that would be the same for all."""
     sent, failed = [], []
     for folder, _ in outbox.waiting(cfg.recordings_dir):
+        if not Config.load().auto_push:  # turned off since the previous one
+            break
         try:
             if outbox.deliver(folder, lambda f=folder: push(f, cfg.get("MENTO_API_TOKEN"), out=out,
                                                             base_url=cfg.get("MENTO_API_URL"), by_itself=True)):

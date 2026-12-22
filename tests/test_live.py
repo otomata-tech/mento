@@ -5,10 +5,16 @@ import time
 import numpy as np
 import pytest
 
-from mento import control, library, live, outbox, push
+from mento import config, control, library, live, outbox, push
 from mento.media import ffmpeg
 from mento.push import PushError
 from mento.recorder import SAMPLE_RATE, finalize
+
+
+@pytest.fixture(autouse=True)
+def config_file(cfg, monkeypatch):
+    """What the live process reads again at the end of the meeting."""
+    monkeypatch.setattr(config.Config, "load", lambda: cfg)
 
 
 def tone(seconds, freq, amplitude=0.3):
@@ -193,6 +199,20 @@ def test_transcript_is_sent_to_mento_cc(cfg, session, recording):
     assert state["transcript"] == "written" and "sent" not in state
     assert "HTTP 502" in state["send_error"]
     assert [f for f, _ in outbox.waiting(recording.parent)] == [recording]  # sent again by the icon
+
+
+@pytest.mark.parametrize("before, after", [("1", "0"), ("0", "1"), ("", "0")])
+def test_the_choice_made_during_the_meeting_holds_for_it(cfg, session, recording, before, after):
+    cfg.values.update(LIVE_PUSH="1", AUTO_PUSH=before)
+    pusher = FakePusher()
+    lv = live.Live(recording, config.Config(dict(cfg.values)), engine="voxtral", runner=fake_runner([]),
+                   session=session, pusher=pusher)
+    cfg.values["AUTO_PUSH"] = after  # the config file, changed by the icon meanwhile
+    finalize(recording)
+    session.clear()
+    lv.run()
+    assert pusher.transcripts == int(after)
+    assert live.read_state(recording)["status"] == "done"
 
 
 @pytest.mark.parametrize("live_push, auto_push", [("1", "0"), ("0", "1")])
