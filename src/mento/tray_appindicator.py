@@ -150,14 +150,16 @@ class Tray:
         if warning:
             subprocess.run(["notify-send", "mento", warning])
         if model.pull_due():
-            self.pull()
+            self.tell(self.model.pull)
+        request = model.requested_due()
+        if request:
+            self.tell(lambda: model.start_requested(request))
         return True
 
-    def pull(self):
-        """The web recordings waiting for this computer, in the background; told only when
-        something was transcribed or failed."""
+    def tell(self, call):
+        """call() in the background, its message (if any) as a notification."""
         def work():
-            _ok, msg = self.model.pull()
+            _ok, msg = call()
             if msg:
                 subprocess.run(["notify-send", "mento", msg])
 

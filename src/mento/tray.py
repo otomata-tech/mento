@@ -128,14 +128,16 @@ def run_pystray():
         if warning:
             icon.notify(warning, "mento")
         if model.pull_due():
-            pull(icon)
+            tell(icon, model.pull)
+        request = model.requested_due()
+        if request:
+            tell(icon, lambda: model.start_requested(request))
         icon.update_menu()
 
-    def pull(icon):
-        """The web recordings waiting for this computer, in the background; told only when
-        something was transcribed or failed."""
+    def tell(icon, call):
+        """call() in the background, its message (if any) as a notification."""
         def work():
-            _ok, msg = model.pull()
+            _ok, msg = call()
             if msg:
                 icon.notify(msg, "mento")
                 icon.update_menu()

@@ -163,6 +163,11 @@ réunion, passe dès `mento start` le vocabulaire de la mission et les participa
 mento start --with "Camille Roux, Jean Martin" --prompt "Acme, URSSAF, DSN, Marie Dupont"
 ```
 
+Depuis une session qui ne tourne pas sur le poste où la réunion a lieu, et sur demande expresse de
+l'utilisateur : l'outil `remote_start` du connecteur mento.cc (titre, participants, contexte). L'icône du
+poste démarre l'enregistrement dans les 20 s environ, avec une notification ; relis la demande pour savoir
+si elle a abouti.
+
 Si la réunion est déjà lancée (par l'icône), fais-le juste après : `mento context "…"` et
 `mento live --with "…"`. Le seul `MENTO.md` global ne suffit pas.
 
