@@ -186,7 +186,8 @@ def watch_status(session):
             cfg = Config.load()
             if late_at is None or time.monotonic() - late_at >= TO_SEND_S:
                 late, late_at = to_send(cfg), time.monotonic()
-            data = {**status_data(session), "engine": engine_data(cfg)}
+            data = {**status_data(session), "engine": engine_data(cfg),
+                    "auto_push": auto_push_data(cfg)}
             if late:
                 data["to_send"] = late
         except TranscribeError as e:  # TRANSCRIBE_ENGINE unknown: shown, the process goes on
@@ -234,6 +235,9 @@ def cmd_status(cfg, session, args):
             print(f"  {item['id']}: {item['error']}")
 
 
+DELETED = "! Deleted from mento.cc: not sent there again ('mento push' puts it back)"
+
+
 def live_transcript(folder):
     """Waits for the live transcript of a stopped recording, which writes transcript.txt and,
     with AUTO_PUSH, sends it to mento.cc."""
@@ -244,6 +248,8 @@ def live_transcript(folder):
     print(f"✓ Transcript (live): {folder / 'transcript.txt'}  —  'mento refine' to tell the voices apart")
     if st.get("sent"):
         print(f"✓ Sent to mento.cc: recording {st['sent']}")
+    elif "sent" in st:
+        print(DELETED)
     elif st.get("send_error"):
         raise PushError(f"transcript not sent to mento.cc: {st['send_error']} — "
                         "the panel icon sends it again, or 'mento push --pending'")
@@ -343,15 +349,17 @@ def cmd_transcribe(cfg, session, args):
                       language=args.language, model=args.model, names=context.parse_names(args.with_),
                       **kwargs)
     print(f"✓ Transcript: {path}")
+    cfg = Config.load()  # the choice may have changed during the transcription
     if "folder" in kwargs and cfg.auto_push:
         from .push import push
         try:
             rid = outbox.deliver(kwargs["folder"], lambda: push(
-                kwargs["folder"], cfg.get("MENTO_API_TOKEN"), base_url=cfg.get("MENTO_API_URL")))
+                kwargs["folder"], cfg.get("MENTO_API_TOKEN"), base_url=cfg.get("MENTO_API_URL"),
+                by_itself=True))
         except PushError as e:
             raise PushError(f"transcript not sent to mento.cc: {e} — the panel icon sends it again, "
                             "or 'mento push --pending'") from e
-        print(f"✓ Sent to mento.cc: recording {rid}")
+        print(f"✓ Sent to mento.cc: recording {rid}" if rid else DELETED)
 
 
 def cmd_trim(cfg, session, args):
@@ -411,6 +419,9 @@ def cmd_push(cfg, session, args):
     if args.pending:
         if args.rec or args.no_audio:
             raise library.UsageError("--pending goes alone")
+        if not cfg.auto_push:
+            raise library.UsageError("finished meetings are not sent by themselves on this computer "
+                                     "('mento auto-push on'); 'mento push <recording>' sends one")
         sent, failed = push_pending(cfg)
         if not (sent or failed):
             print("Nothing waiting to be sent")
@@ -484,6 +495,8 @@ def cmd_login(cfg, session, args):
               "(--poste NAME: connect again)")
     else:
         granted = account.link(args.poste or poste_name(), show_link)
+        if not (cfg.get("MENTO_API_TOKEN") or cfg.get("AUTO_PUSH")):
+            config.store("AUTO_PUSH", "ask")  # new here: nothing goes by itself without an answer
         config.store("MENTO_API_TOKEN", granted["token"])
         print(f"✓ Connected to mento.cc: token “{granted['name']}”, listed on https://me.mento.cc/jetons")
         if os.environ.get("MENTO_API_TOKEN"):
@@ -499,6 +512,66 @@ def cmd_login(cfg, session, args):
         report(args.force, *keys)
     if not any((*settings, *keys)):
         print("✓ Nothing to change here nor on your account")
+    cfg = Config.load()  # with what the account brought
+    if cfg.auto_push_answered:
+        show_auto_push(cfg)
+    else:
+        ask_auto_push(cfg)
+
+
+AUTO_PUSH_QUESTION = """
+Send your finished meetings to your mento.cc account by themselves?
+  At the end of each recording, its transcript and its audio go from this computer to your account.
+  Only you see them there, with your default team if you chose one. The audio holds the voices of
+  the people you met: let them know.
+  If you answer no, a finished meeting stays on this computer until you run 'mento push'.
+  To change it at any time: the panel icon, or 'mento auto-push on' / 'mento auto-push off'.
+"""
+
+
+def ask_auto_push(cfg):
+    """Asks whether finished meetings go to the account by themselves; nothing without a terminal
+    (the panel icon asks then)."""
+    if not sys.stdin.isatty():
+        return
+    print(AUTO_PUSH_QUESTION)
+    on = cfg.auto_push_answered and cfg.auto_push
+    answer = input(f"Send them by themselves? [{'Y/n' if on else 'y/N'}]: ").strip().lower()
+    set_auto_push(cfg, answer in ("y", "yes", "o", "oui") if answer else on)
+
+
+def set_auto_push(cfg, on):
+    cfg.values["AUTO_PUSH"] = "1" if on else "0"
+    config.store("AUTO_PUSH", cfg.values["AUTO_PUSH"])
+    show_auto_push(cfg)
+
+
+def show_auto_push(cfg):
+    if cfg.auto_push:
+        print("✓ Finished meetings go to mento.cc by themselves, transcript and audio")
+    else:
+        print("✓ Finished meetings stay on this computer until 'mento push'")
+    if cfg.get("LIVE_PUSH") == "1" and not cfg.auto_push:
+        print("  The live transcript still goes there during the meeting (LIVE_PUSH=1)")
+
+
+def auto_push_data(cfg):
+    return {"connected": bool(cfg.get("MENTO_API_TOKEN")), "on": cfg.auto_push,
+            "asked": cfg.auto_push_answered}
+
+
+def cmd_auto_push(cfg, session, args):
+    """Shows or sets whether finished meetings go to mento.cc by themselves (AUTO_PUSH)."""
+    if args.value == "on" and not cfg.get("MENTO_API_TOKEN"):
+        raise PushError("not connected to mento.cc: run 'mento login'")
+    if args.value:
+        set_auto_push(cfg, args.value == "on")
+    elif not cfg.get("MENTO_API_TOKEN"):
+        print("Not connected to mento.cc: nothing is sent ('mento login')")
+    else:
+        show_auto_push(cfg)
+    if os.environ.get("AUTO_PUSH"):
+        print("! AUTO_PUSH is set in the environment, which overrides the config file")
 
 
 def report(force, taken, sent, left):
@@ -579,6 +652,7 @@ def cmd_setup(cfg, session, args):
             cfg.values[key] = changed[key] = value
     print(f"\n✓ Saved to {cfg.save()}")
     if cfg.get("MENTO_API_TOKEN"):
+        ask_auto_push(cfg)
         share(cfg, changed)
 
 
@@ -820,6 +894,12 @@ def build_parser():
             epilog="Example:\n  mento engine local")
     p.add_argument("name", nargs="?", choices=("auto", *ENGINES))
     p.add_argument("--json", action="store_true", help='{"engine", "setting", "mistral"}')
+    p = add("auto-push", cmd_auto_push, "send finished meetings to mento.cc by themselves, or not",
+            "Show or set whether a finished meeting goes to your mento.cc account by itself,\n"
+            "transcript and audio, at the end of each recording (AUTO_PUSH). For this computer only;\n"
+            "'mento login' asks it. 'mento push' sends one meeting whatever this says.",
+            epilog="Example:\n  mento auto-push off")
+    p.add_argument("value", nargs="?", choices=("on", "off"))
     p = add("login", cmd_login, "connect this computer to your mento.cc account",
             "Connect this computer to a mento.cc account from the browser: no token to copy. Its\n"
             "settings then follow you from one computer to the next: your name, the language, the\n"

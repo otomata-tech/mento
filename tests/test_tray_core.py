@@ -199,3 +199,13 @@ def test_meetings_waiting_are_sent_when_idle(monkeypatch):
 
     model = CliModel(1, "", "✗ point_acme: mento.cc unreachable\n")
     assert model.push() == (False, None)  # in the status line, no notification
+
+
+def test_a_connected_computer_is_asked_once_then_follows_the_menu():
+    model = CliModel(0, "")
+    assert model.ask_sending() is None  # not connected: nothing to ask
+    model.auto_push = {"connected": True, "on": True, "asked": False}
+    assert "Finished meetings" in model.ask_sending() and model.ask_sending() is None
+    assert model.set_sending(True)[0]  # the choice already shown answers too
+    assert model.set_sending(True) == (True, "") and model.set_sending(False)[0]
+    assert model.calls == [("auto-push", "on"), ("auto-push", "off")] and not model.sending()

@@ -42,8 +42,9 @@ les voix distantes ne sont pas distinguées (`OTHERS` dans les anciens transcrip
 **Le transcript du direct est la référence.** À `mento stop` (ou Stop dans l'icône), le
 direct transcrit ce qui lui restait, puis `live.txt` devient `transcript.txt` (même format)
 et `meta.json` le dit (`transcription.source` = `live`, moteur, modèle, participants). Avec
-`AUTO_PUSH=1` (vide : comme `LIVE_PUSH`), la réunion finie part aussitôt sur mento.cc, transcript et
-audio, sans autre geste. Si l'envoi échoue, `stop` le dit et l'icône le reprend seule toutes les 5 min ;
+`AUTO_PUSH=1`, la réunion finie part aussitôt sur mento.cc, transcript et audio, sans autre
+geste. C'est un choix de l'utilisateur, demandé à `mento login` (`mento auto-push on|off`) : ne le
+change pas à sa place. Si l'envoi échoue, `stop` le dit et l'icône le reprend seule toutes les 5 min ;
 `mento status` montre ce qui attend, `mento push --pending` l'envoie tout de suite.
 L'attente est bornée (10 min) : si le direct a échoué ou n'a pas fini, `stop` le dit et
 il faut lancer `mento refine`. Sans direct (`--no-live`), `stop` ne transcrit pas.

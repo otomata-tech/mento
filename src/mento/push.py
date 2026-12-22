@@ -23,6 +23,7 @@ from pathlib import Path
 import httpx
 
 from . import atomic, outbox
+from .config import Config
 from .library import duration, read_meta, set_meta, started_at
 
 DEFAULT_URL = "https://mento.cc/api/v1"
@@ -82,6 +83,16 @@ def known_ref(client, api, auth, folder):
     return same_time[0] if same_time else folder.name
 
 
+def deleted(client, api, auth, folder, ref):
+    """True when this recording was sent, and mento.cc no longer has it under that ref."""
+    live, meta = folder / "live.json", read_meta(folder)
+    rid = meta.get("mento_id") or (json.loads(atomic.read(live)).get("sent") if live.exists() else None)
+    if not rid or client.get(f"{api}/recordings/{rid}", headers=auth).status_code != 404:
+        return False
+    # Two copies of a renamed folder (before 3.18), one deleted: the other is this recording
+    return "started_at" not in meta or ref not in refs_started_at(client, api, auth, meta["started_at"])
+
+
 def refs_started_at(client, api, auth, started):
     """The refs of the account's own recordings started at that second."""
     start, second = dt.datetime.fromisoformat(started).astimezone(), dt.timedelta(seconds=1)
@@ -103,9 +114,10 @@ def put_recording(client, api, auth, folder, ref, body):
     return rid
 
 
-def push(folder, token, base_url=DEFAULT_URL, audio=True, client=None, out=print):
+def push(folder, token, base_url=DEFAULT_URL, audio=True, client=None, out=print, by_itself=False):
     """Creates or updates the recording on mento.cc, its audio.mp3 too unless audio is False
-    (decision of 22/12/2026: the audio is on mento.cc by default); returns its id."""
+    (decision of 22/12/2026: the audio is on mento.cc by default); returns its id. `by_itself`:
+    nobody asked for this one (AUTO_PUSH), so a recording deleted there stays deleted: None."""
     folder = Path(folder)
     if not token:
         raise PushError("not connected to mento.cc: run 'mento login'")
@@ -128,7 +140,10 @@ def push(folder, token, base_url=DEFAULT_URL, audio=True, client=None, out=print
     auth = {"Authorization": f"Bearer {token}"}
     api = base_url.rstrip("/")
     try:
-        rid = put_recording(client, api, auth, folder, known_ref(client, api, auth, folder), body)
+        ref = known_ref(client, api, auth, folder)
+        if by_itself and deleted(client, api, auth, folder, ref):
+            return None
+        rid = put_recording(client, api, auth, folder, ref, body)
         check(client.put(f"{api}/recordings/{rid}/transcript", content=transcript.read_bytes(),
                          headers={**auth, "Content-Type": "text/plain; charset=utf-8"}), "transcript")
         if audio:
@@ -143,10 +158,12 @@ def push_pending(cfg, out=print):
     first, (name, error) of the others. Stops at an answer that would be the same for all."""
     sent, failed = [], []
     for folder, _ in outbox.waiting(cfg.recordings_dir):
+        if not Config.load().auto_push:  # turned off since the previous one
+            break
         try:
-            outbox.deliver(folder, lambda f=folder: push(f, cfg.get("MENTO_API_TOKEN"),
-                                                         base_url=cfg.get("MENTO_API_URL"), out=out))
-            sent.append(folder.name)
+            if outbox.deliver(folder, lambda f=folder: push(f, cfg.get("MENTO_API_TOKEN"), out=out,
+                                                            base_url=cfg.get("MENTO_API_URL"), by_itself=True)):
+                sent.append(folder.name)
         except PushError as e:
             failed.append((folder.name, str(e)))
             if e.status == 401 or isinstance(e.__cause__, httpx.HTTPError):
@@ -225,4 +242,5 @@ class LivePush:
 
     def push_transcript(self):
         """Sends the recording's transcript.txt and audio.mp3, as `mento push`; its id."""
-        return push(self.folder, self.token, self.base_url, client=self.client, out=lambda _: None)
+        return push(self.folder, self.token, self.base_url, client=self.client, out=lambda _: None,
+                    by_itself=True)

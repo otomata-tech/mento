@@ -21,7 +21,8 @@ def now():
 
 
 def deliver(folder, send):
-    """send(), which gives the meeting's id on mento.cc, the meeting being marked until it is done."""
+    """send(), which gives the meeting's id on mento.cc (None: deleted there, not sent), the meeting
+    being marked until it is done."""
     set_meta(folder, {KEY: {"since": now().isoformat(timespec="seconds"), "error": None}})
     try:
         rid = send()

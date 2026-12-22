@@ -86,8 +86,12 @@ commande : il amène PyTorch et impose sa version de Python.
 - `outbox.py` (3.18.0, demande d'Alexis du 22/12/2026) : réunion finie marquée `to_send` dans son `meta.json` avant l'envoi,
   démarquée après ; reprise par l'icône (`mento push --pending`, 5 min, jamais pendant un enregistrement). Seul ce
   que mento devait envoyer de lui-même est marqué : les anciennes réunions ne partent jamais seules (parole de tiers).
-  `AUTO_PUSH` (réunion finie) est séparé de `LIVE_PUSH` (lignes en direct) ; vide = comme `LIVE_PUSH`, le défaut
-  se change dans `config.DEFAULTS`, sur décision d'Alexis.
+  `AUTO_PUSH` (réunion finie) est séparé de `LIVE_PUSH` (lignes en direct). Jamais activé en silence (3.19.0) : la
+  question est posée par `mento login` et `setup` (`AUTO_PUSH_QUESTION`) ou, sur un poste déjà connecté, par une
+  notification de l'icône ; `ask` = poste
+  neuf sans réponse, rien ne part ; vide = poste connecté avant la question, comme `LIVE_PUSH` jusqu'à sa réponse. Propre à chaque poste,
+  pas gardé sur le compte. Une réunion supprimée sur mento.cc n'y revient pas d'elle-même (`push(by_itself=True)`),
+  seul `mento push` l'y remet. Se change dans l'icône (« Finished meetings ») ou par `mento auto-push on|off`.
 - `pull.py` (`mento pull`, 3.9.0) : réunions enregistrées depuis le navigateur avec « Sur mon
   poste » (mento.cc, `capture.transcribe_with=poste`). `GET /captures?transcribe_with=poste&
   status=queued`, puis pour chacune dont l'audio est prêt : réservation `POST
