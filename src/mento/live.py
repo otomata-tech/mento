@@ -79,6 +79,7 @@ PIECES = {"local": (10, 20), "whisperx": (3, 6), "voxtral": (10, 20)}
 PROMPT_TAIL = 200  # characters of the text already transcribed, given as prompt (Whisper)
 SILENT_DB = -60.0  # a piece without any frame above this is not sent
 POLL_S = 1.0
+POLL_MIN_S = 0.1  # when the next piece is about to be complete
 RETRY_S = 15
 HEARTBEAT_TIMEOUT = 120  # longer than one Voxtral call
 REQUEST_TIMEOUT = 60
@@ -352,6 +353,15 @@ class Live:
         window = self.read(paths, self.offset, self.offset + self.max_s * SAMPLE_RATE)
         return paths, self.offset + self.piece_length(window)
 
+    def wait_s(self):
+        """How long to sleep before the next piece is complete, POLL_S at most: what is slept
+        past that instant is waited by whoever reads the page."""
+        paths = self.track_paths()
+        if not paths:
+            return POLL_S
+        missing = self.max_s - (self.available(paths) - self.offset) / SAMPLE_RATE
+        return min(max(missing, POLL_MIN_S), POLL_S)
+
     def piece_length(self, window):
         """Samples of the next piece in a window of max_s seconds: up to its quietest frame."""
         import numpy as np
@@ -448,9 +458,12 @@ class Live:
         retry_at = 0.0
         while self.recording():
             self.write_state("running")
-            piece = self.next_piece() if time.time() >= retry_at else None
-            if piece is None:
+            if time.time() < retry_at:
                 time.sleep(POLL_S)
+                continue
+            piece = self.next_piece()
+            if piece is None:
+                time.sleep(self.wait_s())
                 continue
             try:
                 self.transcribe_piece(*piece)
