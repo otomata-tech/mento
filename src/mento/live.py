@@ -530,7 +530,7 @@ class Live:
             return self.sender.pusher.push_transcript()
         from .push import push
         return push(self.folder, self.cfg.get("MENTO_API_TOKEN"), self.cfg.get("MENTO_API_URL"),
-                    out=lambda _: None)
+                    out=lambda _: None, by_itself=True)
 
     def beating(self, call):
         """call() while a thread keeps live.json's heartbeat fresh: sending the mp3 (64 MB for

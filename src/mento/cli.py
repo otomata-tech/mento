@@ -235,6 +235,9 @@ def cmd_status(cfg, session, args):
             print(f"  {item['id']}: {item['error']}")
 
 
+DELETED = "! Deleted from mento.cc: not sent there again ('mento push' puts it back)"
+
+
 def live_transcript(folder):
     """Waits for the live transcript of a stopped recording, which writes transcript.txt and,
     with AUTO_PUSH, sends it to mento.cc."""
@@ -245,6 +248,8 @@ def live_transcript(folder):
     print(f"✓ Transcript (live): {folder / 'transcript.txt'}  —  'mento refine' to tell the voices apart")
     if st.get("sent"):
         print(f"✓ Sent to mento.cc: recording {st['sent']}")
+    elif "sent" in st:
+        print(DELETED)
     elif st.get("send_error"):
         raise PushError(f"transcript not sent to mento.cc: {st['send_error']} — "
                         "the panel icon sends it again, or 'mento push --pending'")
@@ -348,11 +353,12 @@ def cmd_transcribe(cfg, session, args):
         from .push import push
         try:
             rid = outbox.deliver(kwargs["folder"], lambda: push(
-                kwargs["folder"], cfg.get("MENTO_API_TOKEN"), base_url=cfg.get("MENTO_API_URL")))
+                kwargs["folder"], cfg.get("MENTO_API_TOKEN"), base_url=cfg.get("MENTO_API_URL"),
+                by_itself=True))
         except PushError as e:
             raise PushError(f"transcript not sent to mento.cc: {e} — the panel icon sends it again, "
                             "or 'mento push --pending'") from e
-        print(f"✓ Sent to mento.cc: recording {rid}")
+        print(f"✓ Sent to mento.cc: recording {rid}" if rid else DELETED)
 
 
 def cmd_trim(cfg, session, args):

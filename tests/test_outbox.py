@@ -171,3 +171,20 @@ def test_of_two_copies_the_one_with_the_current_name_is_updated(server, tmp_path
     server.add("live", "recording_20261218_110314")
     server.add("renamed", "20261217_point_acme")
     assert server.push(folder) == "renamed"
+
+
+def test_a_meeting_deleted_on_mento_cc_does_not_come_back_by_itself(cfg, online, capsys):
+    folder = meeting(cfg.recordings_dir, "20261218_a")
+    online.push(folder)
+    online.recs.clear()
+    set_meta(folder, {outbox.KEY: {"since": START, "error": "x"}})
+    assert cli.main(["push", "--pending"]) == 0
+    assert not online.recs and outbox.KEY not in read_meta(folder)
+    assert online.push(folder) == "rec_1" and len(online.recs) == 1  # asked for
+
+
+def test_the_copy_left_is_not_a_deleted_meeting(server, tmp_path):
+    folder = meeting(tmp_path, "20261217_point_acme")
+    (folder / "live.json").write_text(json.dumps({"status": "done", "sent": "deleted_copy"}))
+    server.add("kept", "20261217_point_acme")
+    assert push.push(folder, "t", client=server.client, out=lambda _: None, by_itself=True) == "kept"

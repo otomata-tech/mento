@@ -180,7 +180,7 @@ def test_refine_sends_the_transcript_with_live_push(cfg, session, monkeypatch, c
     monkeypatch.setattr(cli, "state_dir", lambda: session.dir)
     monkeypatch.setattr(transcribe, "transcribe", lambda c, **kw: kw["folder"] / "transcript.txt")
     sent = []
-    monkeypatch.setattr(push, "push", lambda f, token, base_url: sent.append(f) or "rec_1")
+    monkeypatch.setattr(push, "push", lambda f, token, base_url, by_itself: sent.append(f) or "rec_1")
     assert cli.main(["refine", "last"]) == 0
     assert sent == [] and "Sent" not in capsys.readouterr().out  # LIVE_PUSH=0
 

@@ -176,6 +176,7 @@ no other step. `mento login` asks it, for each computer; the panel icon (*Finish
 concerns the lines sent during the meeting; a computer not asked yet follows it. A failed send is reported, and the panel
 icon sends the meeting again every 5 minutes, outside recordings, until it is there; `mento status`
 shows what waits, `mento push --pending` sends it at once.
+A meeting deleted from mento.cc does not go back by itself, only with `mento push`.
 
 A renamed folder stays the same meeting on mento.cc: `meta.json` keeps its id there.
 

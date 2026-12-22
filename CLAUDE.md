@@ -89,7 +89,8 @@ commande : il amène PyTorch et impose sa version de Python.
   `AUTO_PUSH` (réunion finie) est séparé de `LIVE_PUSH` (lignes en direct). Jamais activé en silence (3.19.0) : la
   question est posée par `mento login` et `setup` (`AUTO_PUSH_QUESTION`) ou, sur un poste déjà connecté, par une
   notification de l'icône ; vide = pas encore répondu, comme `LIVE_PUSH` en attendant. Propre à chaque poste,
-  pas gardé sur le compte. Se change dans l'icône (« Finished meetings ») ou par `mento auto-push on|off`.
+  pas gardé sur le compte. Une réunion supprimée sur mento.cc n'y revient pas d'elle-même (`push(by_itself=True)`),
+  seul `mento push` l'y remet. Se change dans l'icône (« Finished meetings ») ou par `mento auto-push on|off`.
 - `pull.py` (`mento pull`, 3.9.0) : réunions enregistrées depuis le navigateur avec « Sur mon
   poste » (mento.cc, `capture.transcribe_with=poste`). `GET /captures?transcribe_with=poste&
   status=queued`, puis pour chacune dont l'audio est prêt : réservation `POST
