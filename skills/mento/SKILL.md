@@ -93,7 +93,7 @@ mento refine <rec> --prompt "Acme, URSSAF, DSN, Marie Dupont" --speakers 3 --lan
    d'après le sujet si c'est plus parlant.
 3. Si l'utilisateur garde ses réunions sur mento.cc, l'y mettre si elle n'y est pas : avec
    `LIVE_PUSH=1`, le transcript y est déjà (à l'arrêt comme après un affinage) ; sinon
-   `mento push <rec>` (`--with-audio` pour le mp3), idempotent : le relancer met à jour.
+   `mento push <rec>` (avec le mp3, sauf `--no-audio`), idempotent : le relancer met à jour.
    Une réunion enregistrée depuis le navigateur y est déjà.
 4. **Finaliser la fiche sur mento.cc**, par le connecteur MCP de mento.cc (outils `recording`,
    `headline`, `minutes`, `share`…), que l'utilisateur ajoute sur claude.ai (Paramètres →

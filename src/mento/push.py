@@ -4,7 +4,7 @@ API: https://mento.cc/api/v1, `Authorization: Bearer mento_pat_…` (MENTO_API_T
 errors as application/problem+json (RFC 9457).
 1. PUT /recordings/by-ref/{folder name}  meta.json + title — idempotent, returns {id}
 2. PUT /recordings/{id}/transcript      transcript.txt as text/plain
-3. audio (optional): POST …/audio/upload {size_bytes, sha256} → a signed S3 URL
+3. audio (unless audio=False): POST …/audio/upload {size_bytes, sha256} → a signed S3 URL
    (or already_present), PUT the mp3 there, then POST …/audio/complete.
    The mp3 goes straight to S3: Cloudflare caps request bodies at 100 MB.
 Summaries are not pushed here: the agent writes them through the MCP or oto.
@@ -53,17 +53,18 @@ def check(resp, what):
     raise PushError(f"{what} failed (HTTP {resp.status_code}): {detail}", resp.status_code)
 
 
-def push(folder, token, base_url=DEFAULT_URL, with_audio=False, client=None, out=print):
-    """Creates or updates the recording on mento.cc; returns its id."""
+def push(folder, token, base_url=DEFAULT_URL, audio=True, client=None, out=print):
+    """Creates or updates the recording on mento.cc, its audio.mp3 too unless audio is False
+    (decision of 22/12/2026: the audio is on mento.cc by default); returns its id."""
     folder = Path(folder)
     if not token:
         raise PushError("MENTO_API_TOKEN not set: create a token on https://me.mento.cc/jetons, then 'mento setup'")
     transcript = folder / "transcript.txt"
     if not transcript.exists():
         raise PushError(f"no transcript: {transcript} — run 'mento transcribe' first")
-    audio = folder / "audio.mp3"
-    if with_audio and not audio.exists():
-        raise PushError(f"no audio: {audio}")
+    mp3 = folder / "audio.mp3"
+    if audio and not mp3.exists():
+        raise PushError(f"no audio: {mp3} — 'mento push --no-audio' sends the transcript alone")
 
     meta = read_meta(folder)
     # A meeting recorded in the browser (mento pull) keeps the title typed on its page
@@ -82,8 +83,8 @@ def push(folder, token, base_url=DEFAULT_URL, with_audio=False, client=None, out
         rid = rec["id"]
         check(client.put(f"{api}/recordings/{rid}/transcript", content=transcript.read_bytes(),
                          headers={**auth, "Content-Type": "text/plain; charset=utf-8"}), "transcript")
-        if with_audio:
-            push_audio(client, api, auth, rid, audio, out)
+        if audio:
+            push_audio(client, api, auth, rid, mp3, out)
     except httpx.HTTPError as e:
         raise PushError(f"mento.cc unreachable: {type(e).__name__}: {e}") from e
     return rid
@@ -159,5 +160,5 @@ class LivePush:
         self.participants = reply["participants"]
 
     def push_transcript(self):
-        """Sends the recording's transcript.txt (no audio), as `mento push`; its id."""
+        """Sends the recording's transcript.txt and audio.mp3, as `mento push`; its id."""
         return push(self.folder, self.token, self.base_url, client=self.client, out=lambda _: None)

@@ -354,7 +354,7 @@ def cmd_push(cfg, session, args):
     from .push import push
     folder = library.resolve(cfg.recordings_dir, args.rec)
     rid = push(folder, cfg.get("MENTO_API_TOKEN"), base_url=cfg.get("MENTO_API_URL"),
-               with_audio=args.with_audio)
+               audio=not args.no_audio)
     print(f"✓ Pushed to mento.cc: recording {rid}")
 
 
@@ -575,10 +575,11 @@ def build_parser():
     p = add("open", cmd_open, "open the recording's folder in the file manager")
     rec_arg(p)
     p = add("push", cmd_push, "store the recording on mento.cc (sharing, agent access)",
-            "Create or update the recording on mento.cc (idempotent): metadata and transcript,\n"
-            "and the mp3 with --with-audio. Summaries are written by the agent (MCP or oto).")
+            "Create or update the recording on mento.cc (idempotent): metadata, transcript and\n"
+            "mp3 (not sent again when mento.cc has it), the mp3 left out with --no-audio. Summaries\n"
+            "are written by the agent (MCP or oto).")
     rec_arg(p)
-    p.add_argument("--with-audio", action="store_true", help="include audio.mp3")
+    p.add_argument("--no-audio", action="store_true", help="leave audio.mp3 out (transcript only)")
 
     p = add("pull", cmd_pull, "transcribe here the meetings recorded in the browser",
             "Take the meetings recorded on me.mento.cc/enregistrer with 'Sur mon poste' (the\n"

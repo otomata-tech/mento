@@ -37,7 +37,7 @@ def test_push_with_audio_follows_the_contract(folder):
                                              "headers": {"Content-Type": "audio/mpeg"}})
         return httpx.Response(200, json={})
 
-    rid = push(folder, "mento_pat_x", with_audio=True, out=lambda _: None,
+    rid = push(folder, "mento_pat_x", out=lambda _: None,  # the audio by default
                client=httpx.Client(transport=httpx.MockTransport(handler)))
     assert rid == "rec_1"
     methods = [(m, u.split("?")[0]) for m, u, _, _ in calls]
@@ -66,9 +66,24 @@ def test_push_skips_audio_already_present(folder):
             return httpx.Response(200, json={"already_present": True})
         return httpx.Response(200, json={"id": "rec_1"})
 
-    push(folder, "t", with_audio=True, out=lambda _: None,
+    push(folder, "t", out=lambda _: None,
          client=httpx.Client(transport=httpx.MockTransport(handler)))
     assert not any(p.endswith("/complete") for p in paths)
+
+
+def test_push_without_audio_sends_the_transcript_alone(folder):
+    paths = []
+
+    def handler(request):
+        paths.append(request.url.path)
+        return httpx.Response(200, json={"id": "rec_1"})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    push(folder, "t", audio=False, client=client)
+    assert not any("/audio/" in p for p in paths)
+    (folder / "audio.mp3").unlink()
+    with pytest.raises(PushError, match="--no-audio"):
+        push(folder, "t", client=client)  # the audio is expected unless left out
 
 
 def test_push_reports_problem_details(folder):
@@ -135,18 +150,21 @@ def test_push_reports_an_unreachable_server(folder):
         push(folder, "t", client=httpx.Client(transport=httpx.MockTransport(handler)))
 
 
-def test_live_push_sends_the_transcript_without_audio(folder):
+def test_live_push_sends_the_transcript_and_the_audio(folder):
     calls = []
 
     def handler(request):
         calls.append((request.method, request.url.path, request.read()))
+        if request.url.path.endswith("/audio/upload"):
+            return httpx.Response(200, json={"already_present": True})
         return httpx.Response(200, json={"id": "rec_1"})
 
     lp = LivePush(folder, "mento_pat_x", client=httpx.Client(transport=httpx.MockTransport(handler)))
     assert lp.push_transcript() == "rec_1"
     assert [(m, p) for m, p, _ in calls] == [
         ("PUT", "/api/v1/recordings/by-ref/20261118_point_client_onboarding"),
-        ("PUT", "/api/v1/recordings/rec_1/transcript")]
+        ("PUT", "/api/v1/recordings/rec_1/transcript"),
+        ("POST", "/api/v1/recordings/rec_1/audio/upload")]
     assert calls[1][2] == (folder / "transcript.txt").read_bytes()
 
 
@@ -159,5 +177,5 @@ def test_push_keeps_the_title_of_a_web_recording(folder):
         bodies.append(request.read())
         return httpx.Response(200, json={"id": "rec_1"})
 
-    push(folder, "t", client=httpx.Client(transport=httpx.MockTransport(handler)))
+    push(folder, "t", audio=False, client=httpx.Client(transport=httpx.MockTransport(handler)))
     assert json.loads(bodies[0])["title"] == "Point chantier Acme"
