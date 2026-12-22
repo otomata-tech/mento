@@ -405,8 +405,72 @@ def cmd_engine(cfg, session, args):
         print("! TRANSCRIBE_ENGINE is set in the environment, which overrides the config file")
 
 
+def cmd_login(cfg, session, args):
+    """Connects this computer to a mento.cc account, then compares their settings."""
+    from .account import Account, poste_name
+    account = Account(cfg.get("MENTO_API_URL"), cfg.get("MENTO_API_TOKEN"))
+    me = None if args.poste else account.me()
+    if me:
+        print(f"✓ Already connected to mento.cc as {me['email'] or me['owner_id']} "
+              "(--poste NAME: connect again)")
+    else:
+        granted = account.link(args.poste or poste_name(), show_link)
+        config.store("MENTO_API_TOKEN", granted["token"])
+        print(f"✓ Connected to mento.cc: token “{granted['name']}”, listed on https://me.mento.cc/jetons")
+        if os.environ.get("MENTO_API_TOKEN"):
+            print("! MENTO_API_TOKEN is set in the environment, which overrides the config file")
+    taken, sent, left = account.sync(lambda *difference: choose_setting(args.force, *difference))
+    for names, what in ((taken, "✓ Taken from your account: "), (sent, "✓ Now on your account: "),
+                        (left, "! Different here and on your account, left as they are: ")):
+        if names:
+            print(what + ", ".join(names))
+    if left:
+        print("  'mento login' asks again, 'mento login --force' takes the account's")
+    if not (taken or sent or left):
+        print("✓ Same settings here and on your account")
+
+
+def show_link(request):
+    print(f"Open {request['verification_uri_complete']}\n"
+          f"and accept this computer if the page shows the code {request['user_code']}\n"
+          f"Waiting, {request['expires_in'] // 60} minutes at most (Ctrl-C to give up)…", flush=True)
+    if has_browser():
+        open_path(request["verification_uri_complete"])
+
+
+def has_browser():
+    """A browser opened here would show on the person's screen: a desktop, not reached by SSH."""
+    if os.environ.get("SSH_CONNECTION"):
+        return False
+    return (not sys.platform.startswith("linux")
+            or bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")))
+
+
+def choose_setting(force, name, here, there):
+    """Which value wins when this computer and the account differ (see account.sync)."""
+    if force:
+        return "account"
+    if name == context.NAME:
+        mine, theirs = context.terms(here), context.terms(there)
+        here = terms_shown([t for t in mine if t not in theirs])
+        there = terms_shown([t for t in theirs if t not in mine])
+        print(f"{name} (vocabulary) differs\n  only here: {here}\n  only on your account: {there}")
+    else:
+        print(f"{name} differs\n  here: {here}\n  on your account: {there}")
+    if not sys.stdin.isatty():
+        return None
+    answer = input("Keep the [a]ccount's, this [c]omputer's, or leave both [Enter]: ").strip().lower()
+    return {"a": "account", "c": "here"}.get(answer[:1])
+
+
+def terms_shown(terms, most=12):
+    more = f"… ({len(terms) - most} more)" if len(terms) > most else ""
+    return ", ".join(terms[:most]) + more if terms else "—"
+
+
 def cmd_setup(cfg, session, args):
     print("mento setup — Enter keeps the current value\n")
+    changed = {}
     for key, label in KEYS.items():
         current = cfg.get(key)
         shown = current
@@ -414,8 +478,16 @@ def cmd_setup(cfg, session, args):
             shown = f"{current[:6]}…{current[-4:]}"
         value = input(f"{label} [{shown}]: ").strip()
         if value:
-            cfg.values[key] = value
+            cfg.values[key] = changed[key] = value
     print(f"\n✓ Saved to {cfg.save()}")
+    shared = {k: v for k, v in changed.items() if k in config.ACCOUNT_KEYS}
+    if shared and cfg.get("MENTO_API_TOKEN"):
+        from .account import Account
+        try:
+            Account(cfg.get("MENTO_API_URL"), cfg.get("MENTO_API_TOKEN")).keep(shared)
+        except PushError as e:
+            raise PushError(f"saved here, not on your mento.cc account: {e} — 'mento login' retries") from e
+        print("✓ On your mento.cc account too: " + ", ".join(shared))
 
 
 def cmd_install(cfg, session, args):
@@ -627,7 +699,21 @@ def build_parser():
             epilog="Example:\n  mento engine local")
     p.add_argument("name", nargs="?", choices=("auto", *ENGINES))
     p.add_argument("--json", action="store_true", help='{"engine", "setting", "mistral"}')
-    add("setup", cmd_setup, "configure tokens, recordings dir, speaker name, engine")
+    p = add("login", cmd_login, "connect this computer to your mento.cc account",
+            "Connect this computer to a mento.cc account from the browser: no token to copy. Its\n"
+            "settings then follow you from one computer to the next: your name, the language, the\n"
+            "live settings and the vocabulary (the global MENTO.md). What this computer lacks comes\n"
+            "from the account, what the account lacks is kept there, and a difference is asked.\n"
+            "The folder, the engine, its models and the other tokens stay on each computer.\n"
+            "Already connected: only the settings are compared.",
+            epilog="Example:\n  mento login --poste bureau")
+    p.add_argument("--poste", metavar="NAME",
+                   help="name of this computer on mento.cc (default: its host name); connects again "
+                        "even if a token is there")
+    p.add_argument("--force", action="store_true", help="take the account's settings without asking")
+    add("setup", cmd_setup, "configure tokens, recordings dir, speaker name, engine",
+        "Ask for each setting. Those kept on the mento.cc account (see 'mento login') are\n"
+        "updated there too, once this computer is connected.")
     p = add("install", cmd_install, "panel icon at login, app menu entry, Claude Code plugin",
             "Desktop integration (autostart of the panel icon, app menu entry) and the\n"
             "mento plugin in every Claude Code config dir found.")

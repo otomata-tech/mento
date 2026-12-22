@@ -52,6 +52,7 @@ downloaded on first use.
 ```bash
 uv tool install git+https://github.com/otomata-tech/mento
 mento install   # panel icon at login, app menu entry, Claude Code plugin
+mento login     # optional: your mento.cc account, and the settings it keeps
 mento setup     # speaker name, tokens, transcription engine
 ```
 
@@ -187,6 +188,17 @@ page. A failure shows on the page, which can hand the recording to Mistral. The 
 runs it every 5 minutes while idle (`mento pull --auto`: nothing without `MENTO_API_TOKEN`,
 nothing during a recording, a notification only when something was transcribed or failed).
 
+## Several computers, one account
+
+`mento login` shows a code and opens a page of mento.cc, where you accept this computer: no
+token to copy. What describes you then follows the account from one computer to the next: your
+name in transcripts, the language, the live settings (`LIVE`, `LIVE_PUSH`), the Voxtral model
+and the vocabulary (the global `MENTO.md`). A new computer takes them back; a setting both sides
+hold with different values is asked, and nothing is overwritten without a yes or `--force`. The
+recordings folder, the engine, its models and the other tokens stay on each computer. Run it
+again to compare after a change; `mento setup` updates the account by itself. To disconnect a
+computer, revoke its token on [me.mento.cc/jetons](https://me.mento.cc/jetons).
+
 ## Context
 
 The words a meeting's transcription should know (names, products, acronyms), in three layers,
@@ -247,6 +259,7 @@ Every read command takes `--json`; every command takes `--help`.
 | `pull [--auto]` | Transcribe here the meetings recorded in the browser for this computer, and send them back |
 | `dictate FILE.wav [--prompt TERMS]` / `--warm` / `--stop` | Dictation: a short 16 kHz mono WAV transcribed here (whisperx or local, never sent away), its text on stdout, no newline when piped. A server keeps the model loaded (first call: a few seconds, then under one; exits after 30 min idle); `--warm` loads it ahead, when recording starts |
 | `engine [auto\|local\|whisperx\|voxtral]` | Show or set the transcription engine |
+| `login [--poste NAME] [--force]` | Connect this computer to your mento.cc account from the browser, and compare their settings |
 | `setup` / `install [--uninstall]` | Settings; desktop integration and Claude plugin |
 
 ## Output

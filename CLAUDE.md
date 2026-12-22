@@ -13,7 +13,8 @@ Config : `~/.config/mento/config`.
 ```bash
 uv tool install -e .     # installation de dev : la commande suit le checkout
 mento install   # icône au démarrage, entrée de menu, plugin dans chaque ~/.claude*/
-mento setup     # LOCAL_SPEAKER, jetons (HF, Mistral, mento), moteur…
+mento login     # compte mento.cc par le navigateur, et ses réglages
+mento setup     # LOCAL_SPEAKER, jetons (HF, Mistral), moteur…
 uv run pytest -q         # la CI couvre les 3 OS
 ```
 
@@ -87,6 +88,15 @@ commande : il amène PyTorch et impose sa version de Python.
   `DELETE` (remise en file) ; dépôt raté → transcript gardé, renvoyé au prochain `pull` sans
   refaire la transcription. Refusé pendant un enregistrement. La PR du CLI suppose l'API de la
   PR « transcription sur le poste » de mento.cc.
+- `account.py` (`mento login`, 3.14.0, demande d'Alexis du 22/12/2026 : un compte, plusieurs postes) : connexion
+  calquée sur RFC 8628 (`POST /device-links`, page `mento.cc/poste`, relevé `/device-links/token`, refus par le
+  `code` du problem+json → `PushError.code`), jeton dans `MENTO_API_TOKEN` ; puis `Account.sync` compare les
+  réglages du poste (`config.ACCOUNT_KEYS` : ceux qui décrivent la personne, et le `MENTO.md` global) à ceux du
+  compte (`/me/poste-config`) : ce qui manque d'un côté vient de l'autre, une différence se demande (`--force` :
+  le compte gagne ; sans terminal : rien n'est écrasé). Ce qui dépend du poste (dossier, moteur, modèles, GPU) et
+  les secrets n'y vont jamais, et seules ces clés sont relues : un compte ne peut pas changer `MENTO_API_URL`. Le
+  PUT remplace tout : `keep` renvoie ce qu'il ne connaît pas. `mento setup` y met ce qui vient d'être saisi. Déjà
+  connecté : `mento login` ne fait que comparer, `--poste NOM` refait la connexion.
 - `dictate.py` (`mento dictate`, 3.10.0, demande d'Alexis du 18/12/2026 pour la dictée F8 dans kitty) : un WAV
   court (16 kHz mono s16) → texte sur stdout, sans saut de ligne hors terminal. Moteurs locaux seuls (voxtral
   refusé). Un serveur détaché (`python -m mento.dictate`, journal `dictate.log` dans le dossier d'état) garde le

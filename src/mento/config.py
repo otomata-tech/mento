@@ -28,9 +28,12 @@ KEYS = {
     "WHISPER_LANGUAGE": "Transcription language, empty = auto (fr/en/…)",
     "HF_TOKEN": "HuggingFace token (WhisperX diarization)",
     "MISTRAL_API_KEY": "Mistral API key (Voxtral)",
-    "MENTO_API_TOKEN": "mento.cc API token (push), created on https://me.mento.cc/jetons",
+    "MENTO_API_TOKEN": "mento.cc API token (filled in by 'mento login')",
 }
 SECRET_KEYS = {"HF_TOKEN", "MISTRAL_API_KEY", "MENTO_API_TOKEN"}
+# Kept on the mento.cc account too, for the next computer ('mento login'): what describes the
+# person, not the computer (folder, engine, models that fit its GPU) nor a secret
+ACCOUNT_KEYS = ("LOCAL_SPEAKER", "WHISPER_LANGUAGE", "VOXTRAL_MODEL", "LIVE", "LIVE_PUSH")
 # Tuning knobs read from the environment or the file, not asked by setup
 EXTRA_KEYS = {"WHISPER_DEVICE", "WHISPER_BATCH_SIZE", "WHISPER_COMPUTE_TYPE", "VOXTRAL_MODEL",
               "LOCAL_MODEL", "MENTO_API_URL", "LIVE", "LIVE_MODEL", "LIVE_PUSH"}
@@ -88,6 +91,8 @@ def dump(values):
     lines = []
     for key in [*KEYS, *sorted(EXTRA_KEYS)]:
         if values.get(key):
+            if len(values[key].splitlines()) > 1:  # read back, the rest would be other keys
+                raise ValueError(f"{key}: a line break in its value")
             escaped = values[key].replace("\\", "\\\\").replace('"', '\\"')
             lines.append(f'{key}="{escaped}"')
     return "\n".join(lines) + "\n"
@@ -99,10 +104,7 @@ class Config:
 
     @classmethod
     def load(cls):
-        path = config_file()
-        values = dict(DEFAULTS)
-        if path.exists():
-            values.update({k: v for k, v in parse(path.read_text(encoding="utf-8")).items() if v})
+        values = {**DEFAULTS, **{k: v for k, v in stored().items() if v}}
         for key in [*KEYS, *EXTRA_KEYS]:
             if os.environ.get(key):
                 values[key] = os.environ[key]
@@ -121,6 +123,12 @@ class Config:
         return write({k: v for k, v in self.values.items() if v and DEFAULTS.get(k) != v})
 
 
+def stored():
+    """The values of the file alone: neither the defaults nor the environment."""
+    path = config_file()
+    return parse(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
 def write(values):
     path = config_file()
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -136,7 +144,4 @@ def write(values):
 
 def store(key, value):
     """Sets one key in the file (empty = removed), leaving the environment's values out."""
-    path = config_file()
-    values = parse(path.read_text(encoding="utf-8")) if path.exists() else {}
-    values[key] = value
-    return write(values)
+    return write({**stored(), key: value})

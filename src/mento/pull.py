@@ -21,13 +21,13 @@ answer lost) is sent again, not redone.
 """
 
 import hashlib
-import socket
 import threading
 from pathlib import Path
 
 import httpx
 
 from . import context
+from .account import poste_name
 from .library import read_meta, set_meta
 from .media import MediaError
 from .push import DEFAULT_URL, PushError, check
@@ -64,10 +64,6 @@ class Renewal:
         return False
 
 
-def poste_name():
-    return socket.gethostname()[:100] or "poste"
-
-
 def sha256(path):
     digest = hashlib.sha256()
     with open(path, "rb") as f:
@@ -82,8 +78,7 @@ class Puller:
     def __init__(self, cfg, client=None, out=print, poste=None, transcriber=None):
         token = cfg.get("MENTO_API_TOKEN")
         if not token:
-            raise PushError("MENTO_API_TOKEN not set: create a token on https://me.mento.cc/jetons, "
-                            "then 'mento setup'")
+            raise PushError("not connected to mento.cc: run 'mento login'")
         self.cfg, self.out = cfg, out
         self.transcriber = transcriber or transcribe
         self.api = (cfg.get("MENTO_API_URL") or DEFAULT_URL).rstrip("/")

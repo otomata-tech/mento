@@ -7,7 +7,7 @@ from mento.trim import find_cut
 
 COMMANDS = ["start", "pause", "resume", "stop", "status", "tray", "transcribe", "trim", "list", "show",
             "cat", "search", "path", "rename", "open", "push", "setup", "install", "live", "context", "engine",
-            "refine", "pull"]
+            "refine", "pull", "login"]
 
 
 @pytest.mark.parametrize("command", COMMANDS)
@@ -35,6 +35,11 @@ def test_errors_exit_1(tmp_path, monkeypatch, capsys):
 def test_config_roundtrip_keeps_quotes():
     values = {"LOCAL_SPEAKER": 'Alexis "l\'IA"', "MENTO_API_URL": 'https://x/"a"'}
     assert config.parse(config.dump(values)) == values
+
+
+def test_config_refuses_a_line_break():
+    with pytest.raises(ValueError, match="LOCAL_SPEAKER"):
+        config.dump({"LOCAL_SPEAKER": 'A"\nMENTO_API_URL="https://ailleurs.example'})
 
 
 def test_config_reads_the_shell_format():

@@ -96,7 +96,7 @@ def test_push_reports_problem_details(folder):
 
 
 def test_push_needs_token_and_transcript(folder):
-    with pytest.raises(PushError, match="MENTO_API_TOKEN"):
+    with pytest.raises(PushError, match="mento login"):
         push(folder, "")
     (folder / "transcript.txt").unlink()
     with pytest.raises(PushError, match="transcribe"):
@@ -138,7 +138,7 @@ def test_live_push_follows_the_contract(folder):
 
 
 def test_live_push_needs_a_token(folder):
-    with pytest.raises(PushError, match="MENTO_API_TOKEN"):
+    with pytest.raises(PushError, match="mento login"):
         LivePush(folder, "")
 
 
