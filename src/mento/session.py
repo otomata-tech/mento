@@ -7,9 +7,10 @@ control file. A stale heartbeat means the recorder died: the session is
 """
 
 import json
-import os
 import time
 from pathlib import Path
+
+from . import atomic
 
 HEARTBEAT_TIMEOUT = 5  # seconds
 
@@ -24,7 +25,7 @@ class Session:
 
     def read(self):
         try:
-            return json.loads(self.state_file.read_text(encoding="utf-8"))
+            return json.loads(atomic.read(self.state_file))
         except (FileNotFoundError, json.JSONDecodeError):
             return None
 
@@ -50,9 +51,7 @@ class Session:
         return int(seconds)
 
     def send(self, command):
-        tmp = self.control_file.with_suffix(".tmp")
-        tmp.write_text(command, encoding="utf-8")
-        os.replace(tmp, self.control_file)
+        atomic.write(self.control_file, command)
 
     def wait_for(self, predicate, timeout):
         """Polls the state until predicate(status) holds; returns the last status."""
@@ -65,20 +64,18 @@ class Session:
 
     def clear(self):
         for path in (self.state_file, self.control_file):
-            path.unlink(missing_ok=True)
+            atomic.remove(path)
 
     # ── Write side (recorder process) ────────────────────────────────────────
 
     def write(self, **state):
         state["heartbeat"] = time.time()
-        tmp = self.state_file.with_suffix(".tmp")
-        tmp.write_text(json.dumps(state), encoding="utf-8")
-        os.replace(tmp, self.state_file)
+        atomic.write(self.state_file, json.dumps(state))
 
     def take_command(self):
         try:
-            command = self.control_file.read_text(encoding="utf-8").strip()
+            command = atomic.read(self.control_file).strip()
         except FileNotFoundError:
             return None
-        self.control_file.unlink(missing_ok=True)
+        atomic.remove(self.control_file)
         return command or None
