@@ -117,6 +117,12 @@ commande : il amène PyTorch et impose sa version de Python.
   tant que ce processus vit (un fichier laissé par un enregistreur mort est ignoré), et l'icône l'affiche comme
   un enregistrement (« Dictating »), sans relever les réunions web pendant ce temps (GPU). Le script de
   dictée F8 de kitty l'appelle au début et à la fin de chaque enregistrement.
+- `dictate_type.py` + `keyboard.py` (`mento dictate --type`, 3.17.0, demande du 22/12/2026) : la dictée complète dans
+  le champ actif, Linux seul. Un appel lance un processus détaché, le suivant l'arrête (SIGINT au pid du verrou
+  `dictate-type.lock`). `recorder.Track` à 16 kHz, tout le son retranscrit à chaque passage, texte corrigé par retours
+  arrière. ydotool ne fait que presser des touches (son `type` suppose un clavier US) : disposition lue par
+  libxkbcommon, touches mortes comprises ; un caractère sans touche est refusé avant toute frappe. Erreurs en
+  notification : un raccourci n'a pas de terminal. Le texte dicté ne va jamais dans un journal.
 - `tray.py` : Linux → `tray_appindicator.py` sous le Python système (PyGObject) ;
   Windows/macOS → pystray. Les deux passent par `tray_core.py` et le CLI. « Refine
   transcript » (`mento refine last`, à l'arrêt) tourne à part des autres actions, avec une

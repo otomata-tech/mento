@@ -13,6 +13,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from . import keyboard
+from .config import Config
 from .tray import HERE, cli_command
 
 MARKETPLACE = "otomata-tech/mento"
@@ -70,6 +72,20 @@ def install_desktop(out):
             f"<key>ProgramArguments</key><array>{args}</array>"
             "<key>RunAtLoad</key><true/></dict></plist>\n")
         out(f"✓ Login item ({LAUNCH_AGENT})")
+
+
+def check_dictation(out):
+    """Says whether `mento dictate --type` can type here, and what it lacks."""
+    if not sys.platform.startswith("linux"):
+        return
+    try:
+        keyboard.check()
+        layout = keyboard.current_layout(Config.load().get("DICTATE_KEYBOARD"))
+        keyboard.Keyboard(layout)
+    except keyboard.KeyboardError as e:
+        out(f"! Dictation into the active field (optional): {e}")
+    else:
+        out(f"✓ Dictation ready ({layout} keyboard): bind 'mento dictate --type' to a shortcut")
 
 
 def uninstall_desktop(out):
@@ -134,6 +150,7 @@ def uninstall_plugin(out):
 
 def install(out=print):
     install_desktop(out)
+    check_dictation(out)
     install_plugin(out)
 
 

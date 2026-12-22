@@ -193,6 +193,38 @@ page. A failure shows on the page, which can hand the recording to Mistral. The 
 runs it every 5 minutes while idle (`mento pull --auto`: nothing without `MENTO_API_TOKEN`,
 nothing during a recording, a notification only when something was transcribed or failed).
 
+## Dictation
+
+`mento dictate --type` writes what you say into the active field of the desktop: a browser, an
+editor, a chat, a terminal. Bind it to a keyboard shortcut. The first press starts; the text is
+typed and corrected while you speak; the second press stops and types the final text. The audio
+is transcribed on this computer and never leaves it. The words of the global `MENTO.md` are
+known. Enter is never pressed: you read it again, then send.
+
+Linux only for now. It needs [ydotool](https://github.com/ReimuNotMoe/ydotool) **1.0 or later**
+(older packages have no such service), which presses keys through `/dev/uinput`, and libxkbcommon:
+
+```bash
+sudo apt install ydotool libxkbcommon0     # Debian, Ubuntu
+# let the person logged in at this computer create a virtual keyboard
+echo 'KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"' \
+  | sudo tee /etc/udev/rules.d/70-uinput-uaccess.rules
+sudo udevadm control --reload && sudo udevadm trigger --name-match=uinput
+systemctl --user enable --now ydotool      # the ydotoold service
+mento install                              # says whether dictation is ready
+```
+
+That rule lets the programs you run press keys, as you would. On GNOME, the shortcut is added in
+Settings → Keyboard → Custom Shortcuts, with the full path of the command (`which mento`).
+
+- Keep the focus in the field until the end: the corrections are erased and typed again where
+  the cursor is. Changing windows, typing or sending before the second press misplaces them.
+- The keyboard layout is read from GNOME or X11; elsewhere, set `DICTATE_KEYBOARD` in the config
+  (`us`, `fr+latin9`). A character the layout cannot give stops the dictation with a message:
+  a US layout has no é.
+- The whole recording is transcribed at each pass: comfortable with an NVIDIA GPU, slow to
+  correct itself on a CPU. A dictation stops by itself after 5 minutes.
+
 ## Several computers, one account
 
 `mento login` shows a code and opens a page of mento.cc, where you accept this computer: no
@@ -263,6 +295,7 @@ Every read command takes `--json`; every command takes `--help`.
 | `trim [rec]` | Detect the end of the conversation and cut |
 | `push [rec] [--no-audio]` | Store on [mento.cc](https://mento.cc) for sharing and agent access |
 | `pull [--auto]` | Transcribe here the meetings recorded in the browser for this computer, and send them back |
+| `dictate --type` | Dictate into the active field; again to stop (Linux, see [Dictation](#dictation)) |
 | `dictate FILE.wav [--prompt TERMS]` / `--warm` / `--stop` | Dictation: a short 16 kHz mono WAV transcribed here (whisperx or local, never sent away), its text on stdout, no newline when piped. A server keeps the model loaded (first call: a few seconds, then under one; exits after 30 min idle); `--warm` loads it ahead, when recording starts |
 | `engine [auto\|local\|whisperx\|voxtral]` | Show or set the transcription engine |
 | `login [--poste NAME] [--force]` | Connect this computer to your mento.cc account from the browser, and compare their settings |

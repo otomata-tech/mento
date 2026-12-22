@@ -3,7 +3,8 @@
 Loading Whisper takes seconds (8 s for large-v3-turbo on the GPU), transcribing a clip of a
 few seconds well under one: a server keeps the model loaded and the command asks it. The
 first call starts it (detached, `python -m mento.dictate`), and waits while it loads; it
-exits after IDLE_S without a request, or on `mento dictate --stop`. `--warm` starts it
+exits after IDLE_S without a request, or on `mento dictate --stop`. `--type` is the whole dictation,
+typed into the active field (dictate_type.py). `--warm` starts it
 without a file: a dictation tool calls it when recording starts, so the model loads while
 the person speaks.
 

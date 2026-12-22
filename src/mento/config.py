@@ -38,7 +38,8 @@ ACCOUNT_KEYS = ("LOCAL_SPEAKER", "WHISPER_LANGUAGE", "VOXTRAL_MODEL", "LIVE", "L
 ACCOUNT_SECRETS = ("HF_TOKEN", "MISTRAL_API_KEY")
 # Tuning knobs read from the environment or the file, not asked by setup
 EXTRA_KEYS = {"WHISPER_DEVICE", "WHISPER_BATCH_SIZE", "WHISPER_COMPUTE_TYPE", "VOXTRAL_MODEL",
-              "LOCAL_MODEL", "MENTO_API_URL", "LIVE", "LIVE_MODEL", "LIVE_PUSH"}
+              "LOCAL_MODEL", "MENTO_API_URL", "LIVE", "LIVE_MODEL", "LIVE_PUSH",
+              "DICTATE_KEYBOARD"}
 
 DEFAULTS = {
     "RECORDINGS_DIR": str(Path.home() / "Recordings"),
