@@ -143,11 +143,11 @@ commande : il amène PyTorch et impose sa version de Python.
   étiquette `vX.Y.Z`, release GitHub avec les deux installateurs, `SHA256SUMS` et des notes
   générées ; sinon essai à blanc de la release). Gelé, `sys.executable` est `mento` : `entry_cli.py` reçoit les
   `-m mento.recorder` / `-m mento.live` de `control.spawn_detached`.
-- `icons/` : copies du logo choisi le 15/12/2026 : états de
+- `icons/` : logo simplifié choisi par Alexis le 22/12/2026 (deux barres, deux lignes), copies des fichiers du studio ; états de
   la barre (choix d'Alexis du 22/12/2026 : gris au repos, blanc sur pastille rouge en réunion, orange en pause,
   rouge et « ! » interrompu, micro bleu en dictée ; lisibles sur barre claire et sombre) en SVG (AppIndicator, par nom), PNG et `@2x.png` (pystray) ; `mento.svg` (entrée
   de menu Linux), `mento.ico` (raccourcis Windows, exe, installateur) ;
-  `packaging/macos/mento.icns` (Mento.app).
+  `packaging/macos/mento.icns` (Mento.app) et `.claude-plugin/icon.png`, rendus depuis `mento.svg`, marges des précédents.
 
 ## Pièges
 
