@@ -105,7 +105,8 @@ class Field:
 
     def update(self, text):
         text = self.keys.typable(text)
-        same = len(os.path.commonprefix([self.text, text]))
+        same = next((i for i, (a, b) in enumerate(zip(self.text, text)) if a != b),
+                    min(len(self.text), len(text)))
         if same < max(len(self.text), len(text)):
             self.keys.replace(len(self.text) - same, text[same:])
         self.text = text

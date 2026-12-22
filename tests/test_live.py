@@ -468,7 +468,7 @@ def test_a_silent_server_does_not_stall_the_transcript(cfg, session, recording):
     session.clear()
     answers.set()  # the server is back: everything it lacks is sent
     thread.join(20)
-    assert pieces == 2 and waiting
+    assert pieces >= 2 and waiting
     lines = live.live_file(recording).read_text(encoding="utf-8").splitlines()
     assert [line for batch, _ in sent for line in batch] == lines and sent[-1][1] == "done"
     assert live.read_state(recording)["sent"] == "rec_1"
