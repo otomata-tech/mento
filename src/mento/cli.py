@@ -491,6 +491,8 @@ def cmd_login(cfg, session, args):
               "(--poste NAME: connect again)")
     else:
         granted = account.link(args.poste or poste_name(), show_link)
+        if not (cfg.get("MENTO_API_TOKEN") or cfg.get("AUTO_PUSH")):
+            config.store("AUTO_PUSH", "ask")  # new here: nothing goes by itself without an answer
         config.store("MENTO_API_TOKEN", granted["token"])
         print(f"✓ Connected to mento.cc: token “{granted['name']}”, listed on https://me.mento.cc/jetons")
         if os.environ.get("MENTO_API_TOKEN"):
@@ -507,7 +509,7 @@ def cmd_login(cfg, session, args):
     if not any((*settings, *keys)):
         print("✓ Nothing to change here nor on your account")
     cfg = Config.load()  # with what the account brought
-    if cfg.get("AUTO_PUSH"):
+    if cfg.auto_push_answered:
         show_auto_push(cfg)
     else:
         ask_auto_push(cfg)
@@ -529,7 +531,7 @@ def ask_auto_push(cfg):
     if not sys.stdin.isatty():
         return
     print(AUTO_PUSH_QUESTION)
-    on = cfg.auto_push if cfg.get("AUTO_PUSH") else False
+    on = cfg.auto_push_answered and cfg.auto_push
     answer = input(f"Send them by themselves? [{'Y/n' if on else 'y/N'}]: ").strip().lower()
     set_auto_push(cfg, answer in ("y", "yes", "o", "oui") if answer else on)
 
@@ -551,7 +553,7 @@ def show_auto_push(cfg):
 
 def auto_push_data(cfg):
     return {"connected": bool(cfg.get("MENTO_API_TOKEN")), "on": cfg.auto_push,
-            "asked": bool(cfg.get("AUTO_PUSH"))}
+            "asked": cfg.auto_push_answered}
 
 
 def cmd_auto_push(cfg, session, args):

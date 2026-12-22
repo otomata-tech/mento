@@ -173,7 +173,8 @@ transcript failed or is not done. With `AUTO_PUSH=1`, the finished meeting
 is sent to mento.cc right away, transcript and audio (as `mento push`): it is complete online with
 no other step. `mento login` asks it, for each computer; the panel icon (*Finished meetings*) or
 `mento auto-push on|off` changes it. Off, a meeting stays here until `mento push`. `LIVE_PUSH` only
-concerns the lines sent during the meeting; a computer not asked yet follows it. A failed send is reported, and the panel
+concerns the lines sent during the meeting. Without an answer nothing goes by itself, except on a
+computer connected before mento asked: there it goes on as `LIVE_PUSH` until answered. A failed send is reported, and the panel
 icon sends the meeting again every 5 minutes, outside recordings, until it is there; `mento status`
 shows what waits, `mento push --pending` sends it at once.
 A meeting deleted from mento.cc does not go back by itself, only with `mento push`.

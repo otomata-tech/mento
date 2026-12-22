@@ -104,7 +104,8 @@ def test_login_on_a_new_computer_takes_the_account_settings(poste, global_mento_
     out = capsys.readouterr().out
     assert "https://mento.cc/poste?code=ABCD-EFGH" in out and "poste bureau" in out
     assert server.posted == [{"poste": "bureau"}] and server.polls == 3
-    assert config.stored() == {"LOCAL_SPEAKER": "Camille", "LIVE_PUSH": "1", "MENTO_API_TOKEN": "mento_pat_new"}
+    assert config.stored() == {"LOCAL_SPEAKER": "Camille", "LIVE_PUSH": "1", "MENTO_API_TOKEN": "mento_pat_new",
+                               "AUTO_PUSH": "ask"}
     assert global_mento_md.read_text(encoding="utf-8") == "Acme, DSN\n"
     assert not server.puts and "mento_pat" not in out
 
@@ -274,7 +275,7 @@ def test_a_server_that_keeps_no_key_does_not_stop_the_login(poste, capsys):
     server.keyless = True
     assert poste(server, "login") == 0
     assert "does not keep keys" in capsys.readouterr().out
-    assert config.stored() == {"MENTO_API_TOKEN": "mento_pat_new", "LOCAL_SPEAKER": "Camille"}
+    assert config.stored() == {"MENTO_API_TOKEN": "mento_pat_new", "LOCAL_SPEAKER": "Camille", "AUTO_PUSH": "ask"}
 
 
 def test_a_short_key_is_not_shown_by_setup():
@@ -320,3 +321,15 @@ def test_setup_asks_it_too_and_enter_keeps_the_answer(poste):
     assert poste(Server(), "setup", answers=[*blank, "y"], asks_auto_push=True) == 0
     assert poste(Server(), "setup", answers=[*blank, ""], asks_auto_push=True) == 0
     assert config.stored()["AUTO_PUSH"] == "1"
+
+
+def test_a_new_computer_sends_nothing_by_itself_without_an_answer(poste, monkeypatch, capsys):
+    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: False, raising=False)
+    server = Server(["granted"], {"LIVE_PUSH": "1"})
+    assert poste(server, "login", asks_auto_push=True) == 0
+    cfg = config.Config.load()
+    assert cfg.get("LIVE_PUSH") == "1" and not cfg.auto_push
+    assert cli.auto_push_data(cfg) == {"connected": True, "on": False, "asked": False}  # the icon asks
+
+    config.write({"MENTO_API_TOKEN": "mento_pat_old", "LIVE_PUSH": "1"})  # connected before: goes on
+    assert poste(server, "login", asks_auto_push=True) == 0 and config.Config.load().auto_push

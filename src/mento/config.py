@@ -56,8 +56,9 @@ DEFAULTS = {
     "LIVE_MODEL": "large-v3-turbo",  # whisperx live: 2x faster than large-v3 on short pieces
     "LIVE_PUSH": "0",  # 1 = the live transcript is also sent to mento.cc, during the meeting
     # 1 = a finished meeting is sent to mento.cc, transcript and audio; 0 = only by 'mento push';
-    # empty = never asked on this computer (cli.ask_auto_push), as LIVE_PUSH meanwhile. Not shared
-    # with the account: each computer is asked
+    # "ask" = connected without an answer yet: nothing is sent (cli.ask_auto_push); empty = connected
+    # before mento asked, as LIVE_PUSH until answered. Not shared with the account: each computer
+    # is asked
     "AUTO_PUSH": "",
     "MENTO_API_URL": "https://mento.cc/api/v1",
 }
@@ -130,6 +131,10 @@ class Config:
     def auto_push(self):
         """True when a finished meeting goes to mento.cc by itself."""
         return (self.get("AUTO_PUSH") or self.get("LIVE_PUSH")) == "1"
+
+    @property
+    def auto_push_answered(self):
+        return self.get("AUTO_PUSH") in ("0", "1")
 
     def save(self):
         return write({k: v for k, v in self.values.items() if v and DEFAULTS.get(k) != v})
