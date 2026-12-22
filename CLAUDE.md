@@ -55,6 +55,8 @@ commande : il amène PyTorch et impose sa version de Python.
   absent = serveur plus ancien, pas de synchro). Dans la boucle, un serveur muet (30 s d'attente par appel) laissait
   transcrire 9 s de réunion par minute (mesuré le 21/12/2026) : rien de réseau ne doit y revenir. Au stop, `transcript.txt`
   n'attend l'envoi que `LAST_SEND_S`.
+  Couper aux pauses plutôt qu'à 6 s (whisperx) : essayé le 22/12/2026 sur trois réunions (5 min chacune), écarté. 0,5 à 0,8 s
+  de gagnées, mais des morceaux plus courts, et plus de mots faux dans deux réunions sur trois (+2 et +4 points).
   Moteur local : `InProcessWhisper`, modèle chargé au démarrage dans le fil de la boucle.
   Moteur whisperx : `whisper_worker.py` tourne sous le Python de l'outil WhisperX
   (`transcribe.whisperx_python`) et garde faster-whisper chargé (il importe

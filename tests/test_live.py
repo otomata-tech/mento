@@ -376,6 +376,17 @@ def test_a_loop_is_cut_and_kept_out_of_the_next_prompt(cfg, session, recording):
     assert [c["previous"] for c in calls] == ["", "On avance.", "On avance.", "On avance. Bon."]
 
 
+def test_the_loop_wakes_up_when_the_next_piece_is_complete(cfg, session, recording):
+    lv = live.Live(recording, cfg, engine="voxtral", runner=fake_runner([]), session=session)
+    pending = lv.available(lv.track_paths()) / live.SAMPLE_RATE
+    for missing, slept in ((5, live.POLL_S), (0.4, 0.4), (0, live.POLL_MIN_S)):
+        lv.max_s = pending + missing
+        assert lv.wait_s() == pytest.approx(slept, abs=0.001)
+    for track in lv.track_paths():
+        track.unlink()
+    assert lv.wait_s() == live.POLL_S
+
+
 def test_context_is_read_again_before_each_piece(cfg, session, recording):
     calls = []
     lv = live.Live(recording, cfg, engine="voxtral", runner=fake_runner(calls), session=session)
