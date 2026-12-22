@@ -194,9 +194,10 @@ nothing during a recording, a notification only when something was transcribed o
 token to copy. What describes you then follows the account from one computer to the next: your
 name in transcripts, the language, the live settings (`LIVE`, `LIVE_PUSH`), the Voxtral model
 and the vocabulary (the global `MENTO.md`). A new computer takes them back; a setting both sides
-hold with different values is asked, and nothing is overwritten without a yes or `--force`. The
-recordings folder, the engine, its models and the other tokens stay on each computer. Run it
-again to compare after a change; `mento setup` updates the account by itself. To disconnect a
+hold with different values is asked, and nothing is overwritten without a yes or `--force`.
+`HF_TOKEN` and `MISTRAL_API_KEY` can follow too: mento.cc keeps them encrypted, and one is sent
+only if you say so. The recordings folder, the engine and its models stay on each computer. Run
+it again to compare after a change; `mento setup` updates the account by itself. To disconnect a
 computer, revoke its token on [me.mento.cc/jetons](https://me.mento.cc/jetons).
 
 ## Context

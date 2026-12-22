@@ -9,9 +9,13 @@ Connection, modelled on RFC 8628, so that no token is copied by hand:
 
 Settings: GET and PUT /me/poste-config {settings, vocabulary}, so that a new computer takes them
 back. What describes the person goes with the account (config.ACCOUNT_KEYS and the global
-MENTO.md); what depends on the computer (folder, engine, models, GPU) stays on it, and so do the
-tokens, which mento.cc refuses there. Only those keys are read back: whatever else the account
-holds is left as it is, never written to this computer.
+MENTO.md); what depends on the computer (folder, engine, models, GPU) stays on it. Only those
+keys are read back: whatever else the account holds is left as it is, never written to this
+computer.
+
+Keys of other services (config.ACCOUNT_SECRETS): GET /me/poste-secrets {secrets: {NAME: value or
+null}} and PUT /me/poste-secrets/{NAME} {value}, encrypted by mento.cc. One is sent only when the
+person says so, a 503 means that this server keeps none (NoSecrets).
 """
 
 import socket
@@ -24,6 +28,10 @@ from .push import DEFAULT_URL, PushError, check
 
 VOCABULARY = context.NAME  # the global MENTO.md, compared like one more setting
 SHARED = (*config.ACCOUNT_KEYS, VOCABULARY)
+
+
+class NoSecrets(PushError):
+    """This mento.cc server keeps no key: nothing wrong with the account nor the computer."""
 
 
 def poste_name():
@@ -56,6 +64,26 @@ def write(values):
             path.write_text(value + "\n", encoding="utf-8")
         else:
             config.store(key, value)
+
+
+def compare(names, here, there, choose):
+    """What each side takes from the other: ({name: value} for this computer, {name: value} for
+    the account, names left with two values). What this computer lacks comes from the account; for
+    the rest choose(name, here, there) says which one wins: "here", "account", or None to leave
+    both. `there` is None when the account lacks it."""
+    down, up, left = {}, {}, []
+    for name in names:
+        mine, theirs = here.get(name), there.get(name)
+        if mine == theirs:
+            continue
+        winner = "account" if mine is None else choose(name, mine, theirs)
+        if winner == "account":
+            down[name] = theirs
+        elif winner == "here":
+            up[name] = mine
+        elif theirs is not None:
+            left.append(name)
+    return down, up, left
 
 
 class Account:
@@ -130,23 +158,39 @@ class Account:
                   json={"settings": {**remote["settings"], **changed}, "vocabulary": vocabulary})
 
     def sync(self, choose):
-        """This computer and the account complete each other. Where both hold a different value,
-        choose(name, here, there) says which one wins: "here", "account", or None to leave both.
-        Returns the names (taken from the account, sent to it, left different)."""
-        here, there = local(), self.settings()
-        down, up, left = {}, {}, []
-        for name in SHARED:
-            mine, theirs = here.get(name), there.get(name)
-            if mine == theirs:
-                continue
-            winner = "account" if mine is None else "here" if theirs is None else choose(name, mine, theirs)
-            if winner == "account":
-                down[name] = theirs
-            elif winner == "here":
-                up[name] = mine
-            else:
-                left.append(name)
+        """This computer and the account complete each other's settings; choose (see compare) is
+        asked where both hold a different value. Returns the names (taken from the account, sent
+        to it, left different)."""
+        down, up, left = compare(
+            SHARED, local(), self.settings(),
+            lambda name, here, there: "here" if there is None else choose(name, here, there))
         write(down)
         if up:
             self.keep(up)
+        return list(down), list(up), left
+
+    # ── Keys of other services ───────────────────────────────────────────────
+
+    def secrets(self):
+        try:
+            found = self.call("GET", "/me/poste-secrets", "account keys")["secrets"]
+        except PushError as e:
+            if e.status == 503:
+                raise NoSecrets("this mento.cc server does not keep keys yet", e.status, e.code) from e
+            raise
+        return {name: found[name] for name in config.ACCOUNT_SECRETS if found.get(name)}
+
+    def keep_secrets(self, values):
+        for name, value in values.items():
+            self.call("PUT", f"/me/poste-secrets/{name}", "account keys", json={"value": value})
+
+    def sync_secrets(self, choose):
+        """The same for the keys, choose being asked before one is sent to an account that lacks
+        it too (its `there` is then None)."""
+        stored = config.stored()
+        here = {name: stored[name] for name in config.ACCOUNT_SECRETS if stored.get(name)}
+        down, up, left = compare(config.ACCOUNT_SECRETS, here, self.secrets(), choose)
+        for name, value in down.items():
+            config.store(name, value)
+        self.keep_secrets(up)
         return list(down), list(up), left
