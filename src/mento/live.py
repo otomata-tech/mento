@@ -64,7 +64,7 @@ from pathlib import Path
 
 import httpx
 
-from . import config, context, local_whisper, media, transcribe
+from . import atomic, config, context, local_whisper, media, transcribe
 from .library import set_meta
 from .media import SAMPLE_RATE
 from .session import Session
@@ -108,17 +108,14 @@ def live_file(folder):
 
 def read_state(folder):
     try:
-        return json.loads((Path(folder) / "live.json").read_text(encoding="utf-8"))
+        return json.loads(atomic.read(Path(folder) / "live.json"))
     except FileNotFoundError:
         return None
 
 
 def write_state(folder, **state):
     state["heartbeat"] = time.time()
-    path = Path(folder) / "live.json"
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(state), encoding="utf-8")
-    os.replace(tmp, path)
+    atomic.write(Path(folder) / "live.json", json.dumps(state))
 
 
 def mark_starting(folder):
