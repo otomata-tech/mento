@@ -24,6 +24,7 @@ transcript carries their name (see transcript.remote_label).
 import re
 from pathlib import Path
 
+from . import atomic
 from .config import config_dir
 from .library import read_meta, set_meta
 
@@ -99,7 +100,7 @@ def merge(*lists):
 
 def read(path):
     path = Path(path)
-    return path.read_text(encoding="utf-8") if path.exists() else ""
+    return atomic.read(path) if path.exists() else ""
 
 
 def freeze(folder, cwd):
@@ -124,7 +125,7 @@ def injected(folder):
 
 
 def inject(folder, text):
-    (Path(folder) / INJECTED).write_text(text.strip() + "\n", encoding="utf-8")
+    atomic.write(Path(folder) / INJECTED, text.strip() + "\n")  # read before each live piece
 
 
 def declared(folder):

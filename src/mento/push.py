@@ -125,7 +125,7 @@ class LivePush:
         self.token, self.base_url = token, base_url
         self.auth = {"Authorization": f"Bearer {token}"}
         self.api = base_url.rstrip("/")
-        self.client = client or httpx.Client(timeout=30)
+        self.client = client or httpx.Client(timeout=httpx.Timeout(30, connect=10))
         self.rid = None
         self.context = ""
         self.participants = None
