@@ -146,6 +146,11 @@ engine (`oui, oui, oui` stays). Whisper's own guards are on (`compression_ratio_
 into the next one (`condition_on_previous_text` off), and faster-whisper never decodes the
 same 10 tokens twice in a window (`no_repeat_ngram_size`; mlx-whisper has no such option).
 
+**Started from a Claude session**: with the panel icon running and the computer connected
+(`mento login`), a session that has the mento.cc connector can ask this computer to record
+(`remote_start`). The icon looks for requests every 20 seconds, starts the recording with the
+title, participants and context given, and always shows a notification.
+
 **Live transcript**, with every recording (`LIVE=1`, the default; `mento start --no-live`
 to skip it), and the recording's transcript once it stops: a process follows the tracks
 and transcribes a piece every ~3-6 s, cut at a pause; `live.txt` grows in the recording folder (`mento live -f` follows it). Same engines:

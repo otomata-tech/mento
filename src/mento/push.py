@@ -69,7 +69,7 @@ def push(folder, token, base_url=DEFAULT_URL, audio=True, client=None, out=print
         raise PushError(f"no audio: {mp3} — 'mento push --no-audio' sends the transcript alone")
 
     meta = read_meta(folder)
-    # A meeting recorded in the browser (mento pull) keeps the title typed on its page
+    # The title typed on the page (mento pull) or given by a Claude session (mento start --requested)
     body = {"title": meta.get("title") or title_from(folder.name),
             "started_at": meta.get("started_at") or started_at(folder).astimezone().isoformat(timespec="seconds"),
             "duration_s": duration(folder)}
@@ -133,7 +133,7 @@ class LivePush:
     def open(self):
         """Creates the recording on mento.cc (or finds it again): its id."""
         if self.rid is None:
-            body = {"title": title_from(self.folder.name),
+            body = {"title": read_meta(self.folder).get("title") or title_from(self.folder.name),
                     "started_at": started_at(self.folder).astimezone().isoformat(timespec="seconds")}
             self.rid = check(self.client.put(f"{self.api}/recordings/by-ref/{self.folder.name}",
                                              headers=self.auth, json=body), "recording").json()["id"]

@@ -51,6 +51,7 @@ class Model:
         self.cli = list(cli)
         self.state = {"state": "idle"}
         self.watcher = None  # `mento status --json --watch`, kept open
+        self.request = None  # a recording asked for from a Claude session, waiting
         self.watcher_at = None
         self.recent_rows, self.recent_at = [], None
         self.last_warning = None
@@ -58,6 +59,7 @@ class Model:
         self.refining = False
         self.pulling = False
         self.pull_at = time.monotonic() + PULL_FIRST
+        self.requested = None  # the last recording asked for remotely that was started
 
     def call(self, *args):
         """The CLI's result. A CLI that cannot start (gone while `uv tool install` replaces it) is
@@ -97,6 +99,7 @@ class Model:
         for line in proc.stdout:
             state = json.loads(line)
             self.engine = state.pop("engine", self.engine)
+            self.request = state.pop("start_requested", None)
             if (state["state"], state.get("id")) != (self.state["state"], self.state.get("id")):
                 self.recent_at = None
             self.state = state
@@ -200,6 +203,26 @@ class Model:
             self.pull_at = time.monotonic() + PULL_EVERY
         lines = (res.stdout if res.returncode == 0 else res.stderr or res.stdout).strip().splitlines()
         return res.returncode == 0, (lines[-1] if lines else None)
+
+    # ── Recording asked for from a Claude session ─────────────────────────────
+
+    def requested_due(self):
+        """The id of a recording to start with start_requested(), once per request; None without
+        any. Given whatever the state is: with a recording in progress, the start fails and
+        the session that asked is told why."""
+        if self.request is None or self.request == self.requested:
+            return None
+        self.requested = self.request
+        return self.request
+
+    def start_requested(self, request):
+        """(ok, message), always to be shown: a recording never starts unnoticed. Message None
+        when another computer took the request."""
+        res = self.call("start", "--requested", request)
+        self.recent_at = None
+        ok = res.returncode == 0
+        lines = (res.stdout if ok else res.stderr or res.stdout).strip().splitlines()
+        return ok, (lines[-1] if lines else None)
 
     # ── Transcription engine ─────────────────────────────────────────────────
 

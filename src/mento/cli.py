@@ -71,6 +71,23 @@ def live_engine(cfg, args):
 
 
 def cmd_start(cfg, session, args):
+    if not args.requested:
+        start_recording(cfg, session, args)
+        return 0
+    from .remote import serve
+
+    def start(request):
+        args.with_, args.prompt = request["participants"], request["context"]
+        return start_recording(cfg, session, args, title=request["title"])
+
+    folder = serve(cfg, args.requested, start)
+    if folder:  # the last line, which the panel icon shows
+        print(f"● Recording, asked from a Claude session: {folder.name}")
+    return 0
+
+
+def start_recording(cfg, session, args, title=None):
+    """Starts the recording and its live transcript; its folder."""
     context.check_config(cfg)
     # Live by default (LIVE=1): when it cannot run, the recording starts all the same and
     # says why; asked with --live, it is an error before anything starts
@@ -86,10 +103,13 @@ def cmd_start(cfg, session, args):
     names = context.parse_names(args.with_)
     # Named after its remote participants when they are known at start
     who = context.participants(cwd=Path.cwd(), prompt=args.prompt or "", names=names)
-    name = library.slug_of(remote_participants(who, cfg.get("LOCAL_SPEAKER")))
+    remote = remote_participants(who, cfg.get("LOCAL_SPEAKER"))
+    name = library.slug_of(remote or ([title] if title else []))
     folder, state = control.start(session, cfg.recordings_dir, name=name or None)
     if names:
         context.declare(folder, names)
+    if title:
+        library.set_meta(folder, {"title": title})
     print(f"● Recording  {folder.name}")
     if not state.get("system_audio"):
         print("! No system audio device: only the mic is recorded "
@@ -104,6 +124,7 @@ def cmd_start(cfg, session, args):
     if live:
         control.start_live(session, engine, model, args.language)
         print(f"● Live transcript  {folder / 'live.txt'}")
+    return folder
 
 
 def cmd_pause(cfg, session, args):
@@ -142,12 +163,17 @@ def status_data(session):
 def watch_status(session):
     """A JSON line per second until stdout is closed, with the engine setting (`mento engine
     --json`): the panel icon keeps this one process instead of starting `mento status` every
-    second (a tenth of a core) and `mento engine` every 30 s."""
+    second (a tenth of a core) and `mento engine` every 30 s. "start_requested": a recording
+    asked for from a Claude session, that the icon starts (remote.py)."""
+    from .remote import Lookout
+    lookout = Lookout()
     while True:
         try:
             data = {**status_data(session), "engine": engine_data(Config.load())}
         except TranscribeError as e:  # TRANSCRIBE_ENGINE unknown: shown, the process goes on
             data = {"state": "error", "error": str(e)}
+        if lookout.request:
+            data["start_requested"] = lookout.request
         try:
             print(json.dumps(data, ensure_ascii=False), flush=True)
         except OSError as e:  # Windows says EINVAL where POSIX says EPIPE when the reader closes
@@ -585,6 +611,8 @@ def build_parser():
             "recording_<date>_<time>.",
             epilog='Example:\n  mento start --with "Camille Roux"')
     live_args(p)
+    p.add_argument("--requested", metavar="ID",
+                   help="for the panel icon: the recording a Claude session asked for on mento.cc")
     add("pause", cmd_pause, "pause the recording (devices released)")
     add("resume", cmd_resume, "resume a paused recording")
     p = add("stop", cmd_stop, "stop, encode audio.mp3, the live transcript becomes transcript.txt",

@@ -125,6 +125,11 @@ commande : il amène PyTorch et impose sa version de Python.
   affinage, dans un thread ; `--auto` ne dit rien sans `MENTO_API_TOKEN`, pendant un
   enregistrement ou sans rien à faire, d'où une notification seulement quand une réunion a
   été transcrite ou a échoué. Pas d'entrée de menu : `mento pull` à la main au besoin.
+- `remote.py` (3.16.0, demande d'Alexis du 20/12/2026) : enregistrement demandé depuis une session Claude (MCP
+  `remote_start`, `/start-requests`, échéance 2 min). Relevé toutes les 20 s par un fil de `mento status --watch`,
+  que l'icône garde déjà ouvert (pas un programme lancé toutes les 20 s) : la ligne d'état porte
+  `start_requested`, l'icône lance `mento start --requested ID` (réserve, démarre, rapporte le dossier ou l'erreur)
+  et notifie toujours : aucun enregistrement ne part sans icône ni notification. Sans icône, la demande échoit.
 - `install.py` : intégration bureau par OS, plugin Claude par compte (`CLAUDE_CONFIG_DIR`).
 - `packaging/` : builds Windows et macOS par PyInstaller (`mento.spec`, un dossier, deux
   programmes : `mento` console et `mento-tray` sans console ; `Mento.app` sur Mac) et Inno
