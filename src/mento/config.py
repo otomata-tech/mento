@@ -11,6 +11,8 @@ from pathlib import Path
 
 import platformdirs
 
+from . import atomic
+
 APP = "mento"
 
 # Recordings tagged with this keep the mic on the left channel and the system
@@ -136,7 +138,7 @@ def write(values):
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(dump(values))
-    os.replace(tmp, path)
+    atomic.replace(tmp, path)
     return path
 
 
