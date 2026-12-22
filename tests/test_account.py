@@ -176,6 +176,14 @@ def test_the_account_only_sets_the_shared_settings(poste):
     assert set(config.stored()) == {"MENTO_API_TOKEN"}
 
 
+def test_a_setting_of_the_account_cannot_slip_another_key_into_the_config(poste):
+    for newline in ("\n", "\r", "\u2028", "\x85"):
+        config.write({"MENTO_API_TOKEN": "mento_pat_old"})
+        value = f'Camille"{newline}MENTO_API_URL="https://ailleurs.example'
+        assert poste(Server(settings={"LOCAL_SPEAKER": value}), "login", "--force") == 0
+        assert set(config.stored()) == {"MENTO_API_TOKEN", "LOCAL_SPEAKER"}
+
+
 def test_setup_keeps_on_the_account_what_was_just_set(poste, capsys):
     config.write({"MENTO_API_TOKEN": "mento_pat_old", "LIVE_PUSH": "1"})
     server = Server(settings={"WHISPER_LANGUAGE": "en"}, vocabulary="Acme")

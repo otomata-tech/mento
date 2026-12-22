@@ -40,8 +40,11 @@ def local():
 
 
 def clean(values):
-    """The shared settings that hold something."""
-    return {k: values[k].strip() for k in SHARED if values.get(k, "").strip()}
+    """The shared settings that hold something, each on one line but the vocabulary: a line break
+    in a setting of the account would write another key in the config file."""
+    found = {k: v.strip() if k == VOCABULARY else " ".join(v.split())
+             for k in SHARED if (v := values.get(k, ""))}
+    return {k: v for k, v in found.items() if v}
 
 
 def write(values):

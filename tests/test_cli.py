@@ -37,6 +37,11 @@ def test_config_roundtrip_keeps_quotes():
     assert config.parse(config.dump(values)) == values
 
 
+def test_config_refuses_a_line_break():
+    with pytest.raises(ValueError, match="LOCAL_SPEAKER"):
+        config.dump({"LOCAL_SPEAKER": 'A"\nMENTO_API_URL="https://ailleurs.example'})
+
+
 def test_config_reads_the_shell_format():
     assert config.parse('HF_TOKEN="hf_x"\n# comment\nLOCAL_SPEAKER=Alexis\n') == {
         "HF_TOKEN": "hf_x", "LOCAL_SPEAKER": "Alexis"}

@@ -89,6 +89,8 @@ def dump(values):
     lines = []
     for key in [*KEYS, *sorted(EXTRA_KEYS)]:
         if values.get(key):
+            if len(values[key].splitlines()) > 1:  # read back, the rest would be other keys
+                raise ValueError(f"{key}: a line break in its value")
             escaped = values[key].replace("\\", "\\\\").replace('"', '\\"')
             lines.append(f'{key}="{escaped}"')
     return "\n".join(lines) + "\n"
