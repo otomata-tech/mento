@@ -5,7 +5,7 @@ import time
 import numpy as np
 import pytest
 
-from mento import control, library, live
+from mento import control, library, live, outbox, push
 from mento.media import ffmpeg
 from mento.push import PushError
 from mento.recorder import SAMPLE_RATE, finalize
@@ -174,6 +174,7 @@ def test_a_piece_failing_after_the_stop_fails_the_live_transcript(cfg, session, 
 
 
 def test_transcript_is_sent_to_mento_cc(cfg, session, recording):
+    cfg.values["LIVE_PUSH"] = "1"  # AUTO_PUSH, empty, follows it
     pusher = FakePusher()
     lv = live.Live(recording, cfg, engine="voxtral", runner=fake_runner([]), session=session,
                    pusher=pusher)
@@ -191,6 +192,23 @@ def test_transcript_is_sent_to_mento_cc(cfg, session, recording):
     state = live.read_state(recording)
     assert state["transcript"] == "written" and "sent" not in state
     assert "HTTP 502" in state["send_error"]
+    assert [f for f, _ in outbox.waiting(recording.parent)] == [recording]  # sent again by the icon
+
+
+@pytest.mark.parametrize("live_push, auto_push", [("1", "0"), ("0", "1")])
+def test_the_live_lines_and_the_finished_meeting_are_two_settings(cfg, session, recording, monkeypatch,
+                                                                  live_push, auto_push):
+    cfg.values.update(LIVE_PUSH=live_push, AUTO_PUSH=auto_push, MENTO_API_TOKEN="t")
+    whole, pusher = [], FakePusher()
+    monkeypatch.setattr(push, "push", lambda folder, *a, **kw: whole.append(folder) or "rec_1")
+    lv = live.Live(recording, cfg, engine="voxtral", runner=fake_runner([]), session=session,
+                   pusher=pusher if live_push == "1" else None)
+    finalize(recording)
+    session.clear()
+    lv.run()
+    assert bool(pusher.sent) is (live_push == "1") and pusher.transcripts == 0
+    assert whole == ([recording] if auto_push == "1" else [])
+    assert live.read_state(recording).get("sent") == ("rec_1" if auto_push == "1" else None)
 
 
 def test_the_heartbeat_goes_on_while_the_transcript_is_sent(cfg, session, recording, monkeypatch):
@@ -447,6 +465,7 @@ def test_lines_are_pushed_once_and_bring_back_the_page_context(cfg, session, rec
 
 def test_a_silent_server_does_not_stall_the_transcript(cfg, session, recording):
     """mento.cc that does not answer (hotel Wi-Fi): each call lasts until its timeout."""
+    cfg.values["LIVE_PUSH"] = "1"
     answers, sent = threading.Event(), []
 
     class Silent(FakePusher):

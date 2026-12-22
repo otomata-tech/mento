@@ -40,8 +40,8 @@ The live transcript is the recording's transcript: when the recording stops, the
 process waits for audio.mp3 (the recorder deletes the tracks once it is encoded),
 transcribes what it had not done yet from it, then writes live.txt as transcript.txt
 (the remote side named after the participants known at the end) with its settings in
-meta.json (`transcription.source` = "live"), and with LIVE_PUSH=1 sends it to mento.cc
-as `mento push` does. `mento stop` waits for that (wait_finished). `mento transcribe`
+meta.json (`transcription.source` = "live"), and with AUTO_PUSH sends it to mento.cc
+as `mento push` does (outbox.py: sent again later when that fails). `mento stop` waits for that (wait_finished). `mento transcribe`
 (`mento refine`) makes the full transcription, diarized, which replaces it.
 
 The process keeps its progress in live.json (heartbeat, offset, last error),
@@ -65,7 +65,7 @@ from pathlib import Path
 
 import httpx
 
-from . import atomic, config, context, local_whisper, media, transcribe
+from . import atomic, config, context, local_whisper, media, outbox, transcribe
 from .library import set_meta
 from .live_push import Sender, live_file
 from .media import SAMPLE_RATE
@@ -297,6 +297,7 @@ class Live:
             pusher = LivePush(self.folder, cfg.get("MENTO_API_TOKEN"), cfg.get("MENTO_API_URL"))
         self.pushed = st.get("pushed", 0)  # by a previous process
         self.sender = Sender(self.folder, pusher, self.pushed) if pusher else None
+        self.auto_push = cfg.auto_push
         self.result = {}  # at the end: the transcript written, its id on mento.cc
 
     def make_runner(self):
@@ -506,20 +507,30 @@ class Live:
             self.sender.close(done=True)
             self.sender.join(LAST_SEND_S)
         self.result = {"transcript": self.write_transcript(dual)}
-        if self.sender:
+        if self.auto_push:
             self.result.update(self.beating(self.send_transcript))
+        elif self.sender:  # the page has the live lines only
+            self.sender.join(LAST_SEND_S)
         self.write_state("done")
 
     def send_transcript(self):
         """transcript.txt and audio.mp3 to mento.cc, unless a transcript made meanwhile was kept
         ('mento transcribe' sends its own). What was done, for live.json."""
-        self.sender.join()
+        if self.sender:
+            self.sender.join()
         if self.result["transcript"] != "written":
             return {}
         try:
-            return {"sent": self.sender.pusher.push_transcript()}
-        except Exception as e:  # noqa: BLE001 — reported by `mento stop`; `mento push` retries
+            return {"sent": outbox.deliver(self.folder, self.push_meeting)}
+        except Exception as e:  # noqa: BLE001 — reported by `mento stop`, sent again by the icon
             return {"send_error": f"{e}"}
+
+    def push_meeting(self):
+        if self.sender:
+            return self.sender.pusher.push_transcript()
+        from .push import push
+        return push(self.folder, self.cfg.get("MENTO_API_TOKEN"), self.cfg.get("MENTO_API_URL"),
+                    out=lambda _: None)
 
     def beating(self, call):
         """call() while a thread keeps live.json's heartbeat fresh: sending the mp3 (64 MB for

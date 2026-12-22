@@ -162,7 +162,7 @@ def test_stop_reports_a_failed_send_but_keeps_the_transcript(stopped, capsys):
     assert stopped(status="done", transcript="written", send_error="HTTP 502") == 1
     captured = capsys.readouterr()
     assert "✓ Transcript (live):" in captured.out
-    assert "not sent to mento.cc: HTTP 502 — run 'mento push' to retry" in captured.err
+    assert "not sent to mento.cc: HTTP 502 — the panel icon sends it again" in captured.err
 
 
 def test_stop_reports_a_failed_live_transcript(stopped, capsys):

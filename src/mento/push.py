@@ -2,21 +2,28 @@
 
 API: https://mento.cc/api/v1, `Authorization: Bearer mento_pat_…` (MENTO_API_TOKEN),
 errors as application/problem+json (RFC 9457).
-1. PUT /recordings/by-ref/{folder name}  meta.json + title — idempotent, returns {id}
+1. PUT /recordings/by-ref/{ref}         meta.json + title — idempotent, returns {id}
 2. PUT /recordings/{id}/transcript      transcript.txt as text/plain
 3. audio (unless audio=False): POST …/audio/upload {size_bytes, sha256} → a signed S3 URL
    (or already_present), PUT the mp3 there, then POST …/audio/complete.
    The mp3 goes straight to S3: Cloudflare caps request bodies at 100 MB.
 Summaries are not pushed here: the agent writes them through the MCP or oto.
+
+The ref is the folder's name the first time the recording was sent, kept in meta.json (mento_ref,
+with mento_id): a folder renamed since updates the same recording. One sent before mento kept it
+is found again by its id (web recordings, live.json) or its start time (known_ref).
 """
 
+import datetime as dt
 import hashlib
+import json
 import re
 from pathlib import Path
 
 import httpx
 
-from .library import duration, read_meta, started_at
+from . import atomic, outbox
+from .library import duration, read_meta, set_meta, started_at
 
 DEFAULT_URL = "https://mento.cc/api/v1"
 
@@ -55,6 +62,47 @@ def check(resp, what):
     raise PushError(f"{what} failed (HTTP {resp.status_code}): {detail}", resp.status_code, code)
 
 
+def known_ref(client, api, auth, folder):
+    """The ref mento.cc knows this recording by; the folder's name for one never sent."""
+    folder, meta = Path(folder), read_meta(folder)
+    if meta.get("mento_ref"):
+        return meta["mento_ref"]
+    same_time = refs_started_at(client, api, auth, meta["started_at"]) if "started_at" in meta else []
+    if folder.name in same_time:
+        return folder.name
+    live = folder / "live.json"
+    rid = meta.get("mento_id") or (json.loads(atomic.read(live)).get("sent") if live.exists() else None)
+    if rid:
+        resp = client.get(f"{api}/recordings/{rid}", headers=auth)
+        if resp.status_code != 404:  # 404: deleted there since
+            return check(resp, "recording").json()["external_ref"]
+    if len(same_time) > 1:
+        raise PushError(f"{folder.name}: several recordings of mento.cc started at that time "
+                        f"({', '.join(same_time)}), delete the wrong ones there first")
+    return same_time[0] if same_time else folder.name
+
+
+def refs_started_at(client, api, auth, started):
+    """The refs of the account's own recordings started at that second."""
+    start, second = dt.datetime.fromisoformat(started).astimezone(), dt.timedelta(seconds=1)
+    found = check(client.get(f"{api}/recordings", headers=auth,
+                             params={"from": (start - second).isoformat(), "to": (start + 2 * second).isoformat()}),
+                  "recordings").json()["items"]
+    if not found:
+        return []
+    me = check(client.get(f"{api}/me", headers=auth), "account").json()["owner_id"]
+    # A teammate's recording of the same meeting is not this one
+    return [r["external_ref"] for r in found if r["owner_id"] == me and r["started_at"]
+            and abs(dt.datetime.fromisoformat(r["started_at"]) - start) < second]
+
+
+def put_recording(client, api, auth, folder, ref, body):
+    """Creates or updates the recording known as `ref`; its id, kept in meta.json with the ref."""
+    rid = check(client.put(f"{api}/recordings/by-ref/{ref}", headers=auth, json=body), "recording").json()["id"]
+    set_meta(folder, {"mento_id": rid, "mento_ref": ref})
+    return rid
+
+
 def push(folder, token, base_url=DEFAULT_URL, audio=True, client=None, out=print):
     """Creates or updates the recording on mento.cc, its audio.mp3 too unless audio is False
     (decision of 22/12/2026: the audio is on mento.cc by default); returns its id."""
@@ -80,9 +128,7 @@ def push(folder, token, base_url=DEFAULT_URL, audio=True, client=None, out=print
     auth = {"Authorization": f"Bearer {token}"}
     api = base_url.rstrip("/")
     try:
-        rec = check(client.put(f"{api}/recordings/by-ref/{folder.name}", headers=auth, json=body),
-                    "recording").json()
-        rid = rec["id"]
+        rid = put_recording(client, api, auth, folder, known_ref(client, api, auth, folder), body)
         check(client.put(f"{api}/recordings/{rid}/transcript", content=transcript.read_bytes(),
                          headers={**auth, "Content-Type": "text/plain; charset=utf-8"}), "transcript")
         if audio:
@@ -90,6 +136,22 @@ def push(folder, token, base_url=DEFAULT_URL, audio=True, client=None, out=print
     except httpx.HTTPError as e:
         raise PushError(f"mento.cc unreachable: {type(e).__name__}: {e}") from e
     return rid
+
+
+def push_pending(cfg, out=print):
+    """Sends again the finished meetings mento.cc lacks (outbox): (sent, failed), the names of the
+    first, (name, error) of the others. Stops at an answer that would be the same for all."""
+    sent, failed = [], []
+    for folder, _ in outbox.waiting(cfg.recordings_dir):
+        try:
+            outbox.deliver(folder, lambda f=folder: push(f, cfg.get("MENTO_API_TOKEN"),
+                                                         base_url=cfg.get("MENTO_API_URL"), out=out))
+            sent.append(folder.name)
+        except PushError as e:
+            failed.append((folder.name, str(e)))
+            if e.status == 401 or isinstance(e.__cause__, httpx.HTTPError):
+                break
+    return sent, failed
 
 
 def push_audio(client, api, auth, rid, audio, out):
@@ -135,8 +197,8 @@ class LivePush:
         if self.rid is None:
             body = {"title": read_meta(self.folder).get("title") or title_from(self.folder.name),
                     "started_at": started_at(self.folder).astimezone().isoformat(timespec="seconds")}
-            self.rid = check(self.client.put(f"{self.api}/recordings/by-ref/{self.folder.name}",
-                                             headers=self.auth, json=body), "recording").json()["id"]
+            ref = read_meta(self.folder).get("mento_ref") or self.folder.name
+            self.rid = put_recording(self.client, self.api, self.auth, self.folder, ref, body)
         return self.rid
 
     def send(self, lines, first_seq, status="running"):

@@ -177,3 +177,25 @@ def test_a_cli_that_cannot_start_says_why_before_its_path():
     summary = model.summary()
     assert summary.startswith("Error: mento: ")
     assert summary.index("(") > len("Error: mento: ")  # the cause, then the path
+
+
+def test_meetings_waiting_are_sent_when_idle(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(tray_core.time, "monotonic", lambda: now[0])
+    model = CliModel(0, "Uploading audio (3 MB)…\n✓ Sent to mento.cc: point_acme\n")
+    now[0] += tray_core.PULL_FIRST
+    model.state = {"state": "idle"}
+    assert not model.push_due()  # nothing waits
+    waiting = [{"id": "point_acme", "error": "mento.cc unreachable"}]
+    model.state = {"state": "recording", "id": "x", "to_send": waiting}
+    assert not model.push_due()  # never during a recording
+    model.state = {"state": "idle", "to_send": waiting}
+    assert model.summary() == "Idle · 1 meeting to send to mento.cc"
+    assert model.push_due() and not model.push_due()
+    assert model.push() == (True, "✓ Sent to mento.cc: point_acme")
+    assert model.calls == [("push", "--pending")] and not model.push_due()
+    now[0] += tray_core.PUSH_EVERY
+    assert model.push_due()
+
+    model = CliModel(1, "", "✗ point_acme: mento.cc unreachable\n")
+    assert model.push() == (False, None)  # in the status line, no notification

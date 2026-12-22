@@ -15,6 +15,7 @@ def folder(tmp_path):
     (f / "audio.mp3").write_bytes(b"ID3fake-mp3")
     (f / "meta.json").write_text(json.dumps({
         "started_at": "2026-11-18T14:00:00+01:00", "duration_s": 1500,
+        "mento_ref": "20261118_point_client_onboarding",  # already sent once (see test_outbox)
         "transcription": {"model": "large-v3", "speakers": "3"}}))
     return f
 
