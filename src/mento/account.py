@@ -68,7 +68,7 @@ def write(values):
 
 def compare(names, here, there, choose):
     """What each side takes from the other: ({name: value} for this computer, {name: value} for
-    the account, names left different). What this computer lacks comes from the account; for
+    the account, names left with two values). What this computer lacks comes from the account; for
     the rest choose(name, here, there) says which one wins: "here", "account", or None to leave
     both. `there` is None when the account lacks it."""
     down, up, left = {}, {}, []
@@ -81,7 +81,7 @@ def compare(names, here, there, choose):
             down[name] = theirs
         elif winner == "here":
             up[name] = mine
-        else:
+        elif theirs is not None:
             left.append(name)
     return down, up, left
 

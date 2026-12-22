@@ -435,7 +435,7 @@ def cmd_login(cfg, session, args):
 def report(force, taken, sent, left):
     """What a comparison with the account did."""
     for names, what in ((taken, "✓ Taken from your account: "), (sent, "✓ Now on your account: "),
-                        (left, "! Not the same here and on your account, left as they are: ")):
+                        (left, "! Different here and on your account, left as they are: ")):
         if names:
             print(what + ", ".join(names))
     if left and not force:
@@ -479,10 +479,11 @@ def choose_secret(force, name, here, there):
     """The same for a key, never printed whole; it goes to the account only on a yes."""
     if there is not None:
         return choose_setting(force, name, masked(here), masked(there))
-    print(f"{name} is on this computer, not on your account")
-    if force or not sys.stdin.isatty():
-        return None
-    return "here" if yes(f"Keep {name} on your account, encrypted, for your other computers?") else None
+    if (not force and sys.stdin.isatty()
+            and yes(f"{name} is on this computer only. Keep it on your account, encrypted, for the others?")):
+        return "here"
+    print(f"  {name} stays on this computer only")
+    return None
 
 
 def yes(question):

@@ -247,6 +247,9 @@ def test_a_key_goes_to_the_account_on_a_yes(poste, monkeypatch, capsys):
     config.write({"MENTO_API_TOKEN": "mento_pat_old", "HF_TOKEN": HF})
     server = Server()
     assert poste(server, "login", "--force") == 0 and server.secrets == {}  # nobody said yes
+    assert poste(server, "login", answers=["n"]) == 0 and server.secrets == {}
+    out = capsys.readouterr().out
+    assert out.count("HF_TOKEN stays on this computer only") == 2 and "--force" not in out
     with monkeypatch.context() as m:
         m.setattr(cli.sys.stdin, "isatty", lambda: False, raising=False)
         assert poste(server, "login") == 0 and server.secrets == {}
