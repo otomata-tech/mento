@@ -9,7 +9,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import __version__, config, context, control, dictate, dictate_type, keyboard, library, live
+from . import __version__, config, context, control, dictate, dictate_type, keyboard, library, live, outbox
 from .config import KEYS, SECRET_KEYS, Config, state_dir
 from .context import ContextError
 from .devices import DeviceError
@@ -23,6 +23,7 @@ from .trim import TrimError
 
 REC_HELP = "recording: id (folder name), a unique prefix or part of it, or 'last' (default)"
 WATCH_S = 1  # seconds between two lines of `status --json --watch`
+TO_SEND_S = 20  # and between two readings of every meta.json there
 DATES = "Dates: YYYY-MM-DD or Nd (7d = last 7 days). Times: SS, MM:SS or H:MM:SS."
 
 ERRORS = (library.UsageError, control.ControlError, TranscribeError, TrimError, PushError,
@@ -167,6 +168,11 @@ def status_data(session):
     return data
 
 
+def to_send(cfg):
+    """The finished meetings waiting to be sent to mento.cc, with why; none without AUTO_PUSH."""
+    return [{"id": f.name, "error": e} for f, e in outbox.waiting(cfg.recordings_dir)] if cfg.auto_push else []
+
+
 def watch_status(session):
     """A JSON line per second until stdout is closed, with the engine setting (`mento engine
     --json`): the panel icon keeps this one process instead of starting `mento status` every
@@ -174,9 +180,15 @@ def watch_status(session):
     asked for from a Claude session, that the icon starts (remote.py)."""
     from .remote import Lookout
     lookout = Lookout()
+    late, late_at = [], None
     while True:
         try:
-            data = {**status_data(session), "engine": engine_data(Config.load())}
+            cfg = Config.load()
+            if late_at is None or time.monotonic() - late_at >= TO_SEND_S:
+                late, late_at = to_send(cfg), time.monotonic()
+            data = {**status_data(session), "engine": engine_data(cfg)}
+            if late:
+                data["to_send"] = late
         except TranscribeError as e:  # TRANSCRIBE_ENGINE unknown: shown, the process goes on
             data = {"state": "error", "error": str(e)}
         if lookout.request:
@@ -196,6 +208,9 @@ def cmd_status(cfg, session, args):
             raise library.UsageError("--watch goes with --json")
         watch_status(session)
     data = status_data(session)
+    late = to_send(cfg)
+    if late:
+        data["to_send"] = late
     status = data["state"]
     if args.json:
         print(json.dumps(data, ensure_ascii=False))
@@ -213,11 +228,15 @@ def cmd_status(cfg, session, args):
     for key in ("warning", "error"):
         if key in data:
             print(f"  ! {data[key]}")
+    if late:
+        print("! Waiting to be sent to mento.cc (the panel icon retries, or 'mento push --pending'):")
+        for item in late:
+            print(f"  {item['id']}: {item['error']}")
 
 
 def live_transcript(folder):
     """Waits for the live transcript of a stopped recording, which writes transcript.txt and,
-    with LIVE_PUSH=1, sends it to mento.cc."""
+    with AUTO_PUSH, sends it to mento.cc."""
     st = wait_finished(folder)
     if st["transcript"] == "kept":
         print(f"! transcript.txt was made meanwhile, kept: {folder / 'transcript.txt'}")
@@ -227,7 +246,7 @@ def live_transcript(folder):
         print(f"✓ Sent to mento.cc: recording {st['sent']}")
     elif st.get("send_error"):
         raise PushError(f"transcript not sent to mento.cc: {st['send_error']} — "
-                        "run 'mento push' to retry")
+                        "the panel icon sends it again, or 'mento push --pending'")
 
 
 def cmd_live(cfg, session, args):
@@ -324,12 +343,14 @@ def cmd_transcribe(cfg, session, args):
                       language=args.language, model=args.model, names=context.parse_names(args.with_),
                       **kwargs)
     print(f"✓ Transcript: {path}")
-    if "folder" in kwargs and cfg.get("LIVE_PUSH") == "1":
+    if "folder" in kwargs and cfg.auto_push:
         from .push import push
         try:
-            rid = push(kwargs["folder"], cfg.get("MENTO_API_TOKEN"), base_url=cfg.get("MENTO_API_URL"))
+            rid = outbox.deliver(kwargs["folder"], lambda: push(
+                kwargs["folder"], cfg.get("MENTO_API_TOKEN"), base_url=cfg.get("MENTO_API_URL")))
         except PushError as e:
-            raise PushError(f"transcript not sent to mento.cc: {e} — run 'mento push' to retry") from e
+            raise PushError(f"transcript not sent to mento.cc: {e} — the panel icon sends it again, "
+                            "or 'mento push --pending'") from e
         print(f"✓ Sent to mento.cc: recording {rid}")
 
 
@@ -368,6 +389,8 @@ def cmd_rename(cfg, session, args):
     st = session.read()
     if st and Path(st["folder"]) == folder:
         raise control.ControlError("cannot rename the recording in progress — stop it first")
+    if live.is_running(folder):
+        raise control.ControlError("its transcript is being written or sent — rename it once done")
     return library.do_rename(cfg.recordings_dir, args)
 
 
@@ -384,10 +407,23 @@ def open_path(path):
 
 
 def cmd_push(cfg, session, args):
-    from .push import push
+    from .push import push, push_pending
+    if args.pending:
+        if args.rec or args.no_audio:
+            raise library.UsageError("--pending goes alone")
+        sent, failed = push_pending(cfg)
+        if not (sent or failed):
+            print("Nothing waiting to be sent")
+        for name, error in failed:
+            print(f"✗ {name}: {error}", file=sys.stderr)
+        if sent:
+            print("✓ Sent to mento.cc: " + ", ".join(sent))
+        return 1 if failed else 0
     folder = library.resolve(cfg.recordings_dir, args.rec)
     rid = push(folder, cfg.get("MENTO_API_TOKEN"), base_url=cfg.get("MENTO_API_URL"),
                audio=not args.no_audio)
+    if not args.no_audio:
+        library.drop_meta(folder, outbox.KEY)
     print(f"✓ Pushed to mento.cc: recording {rid}")
 
 
@@ -729,6 +765,8 @@ def build_parser():
             "are written by the agent (MCP or oto).")
     rec_arg(p)
     p.add_argument("--no-audio", action="store_true", help="leave audio.mp3 out (transcript only)")
+    p.add_argument("--pending", action="store_true",
+                   help="send again the finished meetings that could not be (the panel icon does it)")
 
     p = add("pull", cmd_pull, "transcribe here the meetings recorded in the browser",
             "Take the meetings recorded on me.mento.cc/enregistrer with 'Sur mon poste' (the\n"

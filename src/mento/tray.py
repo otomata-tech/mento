@@ -129,6 +129,8 @@ def run_pystray():
             icon.notify(warning, "mento")
         if model.pull_due():
             tell(icon, model.pull)
+        if model.push_due():
+            tell(icon, model.push)
         request = model.requested_due()
         if request:
             tell(icon, lambda: model.start_requested(request))

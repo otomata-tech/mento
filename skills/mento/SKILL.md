@@ -42,8 +42,9 @@ les voix distantes ne sont pas distinguées (`OTHERS` dans les anciens transcrip
 **Le transcript du direct est la référence.** À `mento stop` (ou Stop dans l'icône), le
 direct transcrit ce qui lui restait, puis `live.txt` devient `transcript.txt` (même format)
 et `meta.json` le dit (`transcription.source` = `live`, moteur, modèle, participants). Avec
-`LIVE_PUSH=1`, ce transcript part aussitôt sur mento.cc : la réunion y est complète sans
-autre geste ; si l'envoi échoue, `stop` le dit et `mento push <rec>` le relance.
+`AUTO_PUSH=1` (vide : comme `LIVE_PUSH`), la réunion finie part aussitôt sur mento.cc, transcript et
+audio, sans autre geste. Si l'envoi échoue, `stop` le dit et l'icône le reprend seule toutes les 5 min ;
+`mento status` montre ce qui attend, `mento push --pending` l'envoie tout de suite.
 L'attente est bornée (10 min) : si le direct a échoué ou n'a pas fini, `stop` le dit et
 il faut lancer `mento refine`. Sans direct (`--no-live`), `stop` ne transcrit pas.
 
@@ -54,7 +55,7 @@ entre elles : `Interlocuteurs`, ou le nom du seul participant distant.
 
 `mento refine` (alias de `mento transcribe`) refait la transcription complète de l'audio,
 avec séparation des voix, et remplace le transcript du direct (`source` = `audio`) ; avec
-`LIVE_PUSH=1`, il l'envoie aussi sur mento.cc. L'utilisateur peut le lancer depuis l'icône
+`AUTO_PUSH`, il l'envoie aussi sur mento.cc. L'utilisateur peut le lancer depuis l'icône
 (« Refine transcript », sur le dernier enregistrement). **Lance-le quand l'attribution
 des répliques compte** : compte rendu à plusieurs voix distantes, citations, décisions
 à attribuer. Pour un point à deux ou une synthèse du fond, le direct suffit.
@@ -93,8 +94,9 @@ mento refine <rec> --prompt "Acme, URSSAF, DSN, Marie Dupont" --speakers 3 --lan
    avec des participants porte déjà leurs noms (`20261215_camille_roux`) : renomme-le
    d'après le sujet si c'est plus parlant.
 3. Si l'utilisateur garde ses réunions sur mento.cc, l'y mettre si elle n'y est pas : avec
-   `LIVE_PUSH=1`, le transcript y est déjà (à l'arrêt comme après un affinage) ; sinon
-   `mento push <rec>` (avec le mp3, sauf `--no-audio`), idempotent : le relancer met à jour.
+   `AUTO_PUSH`, elle y est déjà (à l'arrêt comme après un affinage) ; sinon
+   `mento push <rec>` (avec le mp3, sauf `--no-audio`), idempotent : le relancer met à jour la même réunion,
+   même si le dossier a été renommé depuis.
    Une réunion enregistrée depuis le navigateur y est déjà.
 4. **Finaliser la fiche sur mento.cc**, par le connecteur MCP de mento.cc (outils `recording`,
    `headline`, `minutes`, `share`…), que l'utilisateur ajoute sur claude.ai (Paramètres →

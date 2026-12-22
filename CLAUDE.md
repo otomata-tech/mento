@@ -69,17 +69,25 @@ commande : il amène PyTorch et impose sa version de Python.
   reste depuis le mp3 (`decode_tail`, 3 essais par morceau), écrit `live.txt` en
   `transcript.txt` (côté distant renommé d'après les participants connus à la fin ; un
   transcript déjà là est gardé), `meta.json` `transcription.source: "live"`, puis avec
-  `LIVE_PUSH=1` l'envoie avec `audio.mp3` (`LivePush.push_transcript` = `push.push`, sous un fil qui
+  `AUTO_PUSH` l'envoie avec `audio.mp3` (`LivePush.push_transcript` = `push.push`, sous un fil qui
   entretient le heartbeat : 64 Mo pour 40 min dépassent `HEARTBEAT_TIMEOUT` sur une ligne lente) ; `done`
   porte `transcript` (`written`/`kept`) et `sent` ou `send_error`. `mento stop` attend
   (`live.wait_finished`, `FINISH_TIMEOUT` 10 min, heartbeat) et le rapporte ; échec d'envoi
-  = code 1, transcript local gardé, `mento push` relance. `mento refine` (alias de
+  = code 1, transcript local gardé, repris par l'icône (`outbox.py`). `mento refine` (alias de
   `transcribe`, `source: "audio"`) remplace par la transcription complète diarisée et
-  l'envoie avec `LIVE_PUSH=1`.
+  l'envoie avec `AUTO_PUSH`.
 - `library.py` : list/show/cat/search/rename, `meta.json`. `push.py` : API mento (le titre
   d'un dossier venu du web est celui de `meta.json`). L'audio part par défaut (décision d'Alexis
   du 22/12/2026, 3.13.0) : `mento push`, la fin du direct et `mento refine` l'envoient, `--no-audio`
   l'écarte ; un mp3 déjà sur mento.cc (même SHA-256) n'est pas renvoyé.
+  Identité (3.18.0) : `mento_ref` et `mento_id` dans `meta.json`, posés au premier envoi ; le ref est le nom qu'avait
+  alors le dossier (`PUT /recordings/by-ref/{ref}`), un renommage ne crée plus de doublon. Envois plus anciens :
+  retrouvés par l'id (`live.json`, réunions du web) ou l'heure de début (`known_ref`).
+- `outbox.py` (3.18.0, demande d'Alexis du 22/12/2026) : réunion finie marquée `to_send` dans son `meta.json` avant l'envoi,
+  démarquée après ; reprise par l'icône (`mento push --pending`, 5 min, jamais pendant un enregistrement). Seul ce
+  que mento devait envoyer de lui-même est marqué : les anciennes réunions ne partent jamais seules (parole de tiers).
+  `AUTO_PUSH` (réunion finie) est séparé de `LIVE_PUSH` (lignes en direct) ; vide = comme `LIVE_PUSH`, le défaut
+  se change dans `config.DEFAULTS`, sur décision d'Alexis.
 - `pull.py` (`mento pull`, 3.9.0) : réunions enregistrées depuis le navigateur avec « Sur mon
   poste » (mento.cc, `capture.transcribe_with=poste`). `GET /captures?transcribe_with=poste&
   status=queued`, puis pour chacune dont l'audio est prêt : réservation `POST

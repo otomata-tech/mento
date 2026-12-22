@@ -64,6 +64,13 @@ def set_meta(folder, updates):
         write_meta(folder, meta)
 
 
+def drop_meta(folder, key):
+    with META_LOCK:
+        meta = read_meta(folder)
+        if meta.pop(key, None) is not None:
+            write_meta(folder, meta)
+
+
 def write_meta(folder, meta):
     atomic.write(folder / "meta.json", json.dumps(meta, indent=2, ensure_ascii=False) + "\n")
 

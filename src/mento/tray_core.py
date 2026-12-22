@@ -32,6 +32,7 @@ DICTATING = "Dictating"
 # Meetings recorded in the browser for this computer (`mento pull --auto`): fetched every
 # PULL_EVERY seconds while idle, the first time PULL_FIRST seconds after the icon starts
 PULL_EVERY, PULL_FIRST = 300, 60
+PUSH_EVERY = 300  # seconds between two tries to send the meetings mento.cc lacks (`to_send`)
 
 
 def not_started(cli, e):
@@ -59,6 +60,8 @@ class Model:
         self.refining = False
         self.pulling = False
         self.pull_at = time.monotonic() + PULL_FIRST
+        self.pushing = False
+        self.push_at = time.monotonic() + PULL_FIRST
         self.requested = None  # the last recording asked for remotely that was started
 
     def call(self, *args):
@@ -136,6 +139,9 @@ class Model:
             return DICTATING
         if "id" in self.state:
             text += f" · {fmt(self.state.get('elapsed_s', 0))} · {self.state['id']}"
+        late = len(self.state.get("to_send", ()))
+        if self.status == "idle" and late:
+            text += f" · {late} meeting{'s' if late > 1 else ''} to send to mento.cc"
         return text
 
     def new_warning(self):
@@ -202,6 +208,28 @@ class Model:
             self.pull_at = time.monotonic() + PULL_EVERY
         lines = (res.stdout if res.returncode == 0 else res.stderr or res.stdout).strip().splitlines()
         return res.returncode == 0, (lines[-1] if lines else None)
+
+    # ── Meetings mento.cc lacks ──────────────────────────────────────────────
+
+    def push_due(self):
+        """True when finished meetings wait to be sent, nothing records and the last try is
+        PUSH_EVERY seconds old. Marked as running: call push() next."""
+        if (self.status != "idle" or not self.state.get("to_send") or self.pushing
+                or time.monotonic() < self.push_at):
+            return False
+        self.pushing = True
+        return True
+
+    def push(self):
+        """`mento push --pending`: (ok, message), message None unless a meeting was sent. A failure
+        stays in the status line, not a notification every few minutes."""
+        try:
+            res = self.call("push", "--pending")
+        finally:
+            self.pushing = False
+            self.push_at = time.monotonic() + PUSH_EVERY
+        sent = [line for line in res.stdout.splitlines() if line.startswith("✓")]
+        return res.returncode == 0, (sent[-1] if sent else None)
 
     # ── Recording asked for from a Claude session ─────────────────────────────
 

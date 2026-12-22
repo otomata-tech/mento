@@ -151,6 +151,8 @@ class Tray:
             subprocess.run(["notify-send", "mento", warning])
         if model.pull_due():
             self.tell(self.model.pull)
+        if model.push_due():
+            self.tell(self.model.push)
         request = model.requested_due()
         if request:
             self.tell(lambda: model.start_requested(request))

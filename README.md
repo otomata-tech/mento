@@ -169,9 +169,14 @@ back from `audio.mp3`), then `live.txt` is written as `transcript.txt` — the s
 `[mm:ss] SPEAKER: text` lines, the remote side named after the participants known at the
 end — and `meta.json` says so (`transcription.source`: `live`, with its engine, model and
 participants). `mento stop` waits for it, 10 minutes at most, and says so when the live
-transcript failed or is not done. With `LIVE_PUSH=1`, the transcript is sent to mento.cc
-right away with its audio (as `mento push`): the meeting is complete online with no
-other step; a failed send is reported, the local transcript stays, `mento push` retries.
+transcript failed or is not done. With `AUTO_PUSH=1`, the finished meeting
+is sent to mento.cc right away, transcript and audio (as `mento push`): it is complete online with
+no other step. `AUTO_PUSH=0` keeps it here until `mento push`; left empty, it follows `LIVE_PUSH`,
+which only concerns the lines sent during the meeting. A failed send is reported, and the panel
+icon sends the meeting again every 5 minutes, outside recordings, until it is there; `mento status`
+shows what waits, `mento push --pending` sends it at once.
+
+A renamed folder stays the same meeting on mento.cc: `meta.json` keeps its id there.
 
 The live transcript is only as good as the context it gets while it runs: give the
 mission's vocabulary and participants at start (`--prompt`, `--with`, a local `MENTO.md`).
@@ -179,7 +184,7 @@ mission's vocabulary and participants at start (`--prompt`, `--with`, a local `M
 **Refine**: `mento refine` (or `mento transcribe`, or *Refine transcript* in the panel
 icon, on the last recording) transcribes the whole audio again, with diarization
 (WhisperX, Voxtral), and replaces the live transcript (`transcription.source`: `audio`);
-sent to mento.cc too with `LIVE_PUSH=1`. Worth it when who said what matters.
+sent to mento.cc too with `AUTO_PUSH`. Worth it when who said what matters.
 
 **Meetings recorded in the browser**: a meeting recorded on
 [me.mento.cc/enregistrer](https://me.mento.cc/enregistrer) (a phone on the table) with
@@ -229,7 +234,7 @@ Settings → Keyboard → Custom Shortcuts, with the full path of the command (`
 
 `mento login` shows a code and opens a page of mento.cc, where you accept this computer: no
 token to copy. What describes you then follows the account from one computer to the next: your
-name in transcripts, the language, the live settings (`LIVE`, `LIVE_PUSH`), the Voxtral model
+name in transcripts, the language, the live and sending settings (`LIVE`, `LIVE_PUSH`, `AUTO_PUSH`), the Voxtral model
 and the vocabulary (the global `MENTO.md`). A new computer takes them back; a setting both sides
 hold with different values is asked, and nothing is overwritten without a yes or `--force`.
 `HF_TOKEN` and `MISTRAL_API_KEY` can follow too: mento.cc keeps them encrypted, and one is sent
@@ -284,7 +289,7 @@ Every read command takes `--json`; every command takes `--help`.
 | `start [--no-live] [--with NAME] [--prompt TEXT]` / `pause` / `resume` / `stop [--trim]` | Record in the background (pauses excluded); `stop` writes the live transcript as `transcript.txt` |
 | `live [-f]` | Live transcript of the recording in progress (`--engine`, `--model`, `--prompt`, `--with`, `--language`) |
 | `context [TEXT]` | Inject the context of the meeting in progress; without text, show its vocabulary and participants |
-| `status [--json]` | State and duration |
+| `status [--json]` | State and duration, and the meetings waiting to be sent to mento.cc |
 | `tray` | Panel icon: start, pause, stop, refine, recent recordings; fetches the web recordings every 5 min |
 | `refine [rec\|file]` (`transcribe`) | `--engine`, `--prompt`, `--with NAME`, `--speakers N\|MIN-MAX`, `--language`, `--model` |
 | `list [--since D] [--limit N]` | All recordings, newest first |
@@ -293,7 +298,7 @@ Every read command takes `--json`; every command takes `--help`.
 | `search TEXT [--since D] [--speaker S] [-C N]` | Search every transcript (case and accents ignored) |
 | `path` / `open` / `rename rec NAME` | Folder path, file manager, rename to `<date>_NAME` |
 | `trim [rec]` | Detect the end of the conversation and cut |
-| `push [rec] [--no-audio]` | Store on [mento.cc](https://mento.cc) for sharing and agent access |
+| `push [rec] [--no-audio]` / `push --pending` | Store on [mento.cc](https://mento.cc) for sharing and agent access; `--pending`: send again the finished meetings that could not be |
 | `pull [--auto]` | Transcribe here the meetings recorded in the browser for this computer, and send them back |
 | `dictate --type` | Dictate into the active field; again to stop (Linux, see [Dictation](#dictation)) |
 | `dictate FILE.wav [--prompt TERMS]` / `--warm` / `--stop` | Dictation: a short 16 kHz mono WAV transcribed here (whisperx or local, never sent away), its text on stdout, no newline when piped. A server keeps the model loaded (first call: a few seconds, then under one; exits after 30 min idle); `--warm` loads it ahead, when recording starts |
