@@ -3,6 +3,8 @@
 # One folder, two programs sharing it: `mento` (the CLI, console) and `mento-tray`
 # (the panel icon, no console window). macOS: wrapped in Mento.app, whose main
 # program is mento-tray, with `mento` next to it in Contents/MacOS.
+import platform
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -24,6 +26,16 @@ datas = [
     *copy_metadata("mento"),  # mento --version
 ]
 binaries = []
+if MAC:
+    # The system audio capture, a Swift program started by mac_audio.py. Its Info.plist is
+    # embedded: it names the reason shown when macOS asks for the permission
+    helper = ROOT / "build" / "mento-system-audio"
+    helper.parent.mkdir(exist_ok=True)
+    macos = ROOT / "packaging" / "macos"
+    subprocess.run(["swiftc", "-O", "-target", f"{platform.machine()}-apple-macos14.2",
+                    str(macos / "system_audio.swift"), "-o", str(helper),
+                    "-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__info_plist",
+                    "-Xlinker", str(macos / "system_audio.plist")], check=True)
 # Linux-only modules, and the worker that imports local_whisper as a top-level module
 SKIP = {"mento.tray_appindicator", "mento.whisper_worker"}
 hiddenimports = [m for m in collect_submodules("mento") if m not in SKIP]
@@ -62,6 +74,7 @@ cli = analysis("entry_cli.py")
 # The first program of the folder is the app's main one on macOS
 coll = COLLECT(program(tray, "mento-tray", console=False), tray.binaries, tray.datas,
                program(cli, "mento", console=True), cli.binaries, cli.datas,
+               *([[("mento-system-audio", str(helper), "EXECUTABLE")]] if MAC else []),
                name="mento")
 
 if MAC:
@@ -82,6 +95,9 @@ if MAC:
             "LSMinimumSystemVersion": "14.0",  # MLX wheels
             "NSMicrophoneUsageDescription":
                 "Mento records your meetings: your voice from the microphone, and the other "
-                "participants from the system audio device.",
+                "participants from the system audio.",
+            "NSAudioCaptureUsageDescription":
+                "Mento records your meetings: the system audio is the voice of the other "
+                "participants.",
         },
     )

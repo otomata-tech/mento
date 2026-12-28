@@ -113,6 +113,20 @@ jobs:
           dist/Mento.app/Contents/MacOS/mento engine --json
           test -x dist/Mento.app/Contents/MacOS/mento-tray
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' dist/Mento.app/Contents/Info.plist)" = mento-tray
+      - name: Smoke test — system audio program
+        run: |
+          set -x
+          HELPER=dist/Mento.app/Contents/MacOS/mento-system-audio
+          otool -s __TEXT __info_plist "$HELPER" | grep -q __info_plist
+          # Samples come out in real time, whatever this machine allows. It does not
+          # prove the capture: that takes a real Mac and a person who allows it
+          SECONDS=0
+          "$HELPER" 2>events.log | head -c 1440000 >system.pcm  # 15 s: past the "silent" event
+          TOOK=$SECONDS
+          cat events.log
+          test "$(stat -f %z system.pcm)" = 1440000
+          test "$TOOK" -le 25  # Core Audio waiting for a permission does not hold the samples
+          grep -q '"event"' events.log
       - name: Smoke test — local transcription (MLX)
         run: |
           set -o pipefail

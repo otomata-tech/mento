@@ -31,7 +31,14 @@ commande : il amène PyTorch et impose sa version de Python.
   fichier `control`. Heartbeat périmé = `interrupted`, et `stop` encode ce qui a été capté.
   Dossier d'état privé (`platformdirs.user_runtime_dir`).
 - `devices.py` : micro par défaut + loopback du haut-parleur par défaut (moniteur
-  Pulse/PipeWire, WASAPI) ; macOS : BlackHole / Background Music, sinon micro seul.
+  Pulse/PipeWire, WASAPI) ; macOS : BlackHole / Background Music s'il y en a un, sinon
+  `mac_audio.py`, sinon micro seul.
+- `mac_audio.py` : son du système sur macOS ≥ 14.2, par `mento-system-audio`
+  (`packaging/macos/system_audio.swift`, compilé par `mento.spec`, livré dans Mento.app) : s16le
+  48 kHz mono sur stdout au rythme de l'horloge, événements JSON sur stderr. Apple ne documente
+  ni l'état de l'autorisation ni l'effet d'un refus : le programme joue un son à -80 dBFS que
+  sa propre capture doit entendre, sinon `problem` devient l'avertissement de la session. Il
+  rouvre la capture quand la sortie change ; mort, il est relancé, le micro continue.
 - `transcribe.py` : moteur `local` (`local_whisper.py`, dans le processus : mlx-whisper sur
   Mac Apple Silicon, faster-whisper CPU int8 ailleurs, `LOCAL_MODEL` large-v3-turbo, pas de
   diarization), WhisperX (commande) ou Voxtral (API Mistral, `diarize`, `context_bias` en mots isolés ; modèles admis : `config.VOXTRAL_MODELS`) →

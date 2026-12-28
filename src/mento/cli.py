@@ -9,7 +9,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import __version__, config, context, control, dictate, dictate_type, keyboard, library, live, outbox
+from . import __version__, config, context, control, devices, dictate, dictate_type, keyboard, library, live, outbox
 from .config import KEYS, SECRET_KEYS, Config, state_dir
 from .context import ContextError
 from .devices import DeviceError
@@ -120,8 +120,7 @@ def start_recording(cfg, session, args, title=None):
         library.set_meta(folder, {"title": title})
     print(f"● Recording  {folder.name}")
     if not state.get("system_audio"):
-        print("! No system audio device: only the mic is recorded "
-              "(macOS: install BlackHole or Background Music)")
+        print(f"! {devices.no_system_audio()}")
     used = context.freeze(folder, Path.cwd())
     if args.prompt:
         context.inject(folder, args.prompt)

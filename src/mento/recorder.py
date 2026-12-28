@@ -120,6 +120,7 @@ def run(folder, session, mic, system):
         t.start()
 
     last_check = time.time()
+    quiet = told = None  # the watchdog's warning; the last one notified
     while True:
         failed = next((t.error for t in tracks if t.error), None)
         if failed:
@@ -148,13 +149,21 @@ def run(folder, session, mic, system):
         if state["status"] == "recording" and now - last_check >= WATCHDOG_S:
             peak = max(t.peak_db for t in tracks)
             if peak < SILENT_DB:
-                state["warning"] = f"Audio may be empty ({peak:.0f} dB) — check your audio source"
-                media.notify("⚠️ mento", state["warning"])
+                quiet = f"Audio may be empty ({peak:.0f} dB) — check your audio source"
+                told = None  # said again at each check
             else:
-                state.pop("warning", None)
+                quiet = None
             for t in tracks:
                 t.peak_db = -120.0
             last_check = now
+        # A system audio that does not come through (mac_audio.py) is said at once
+        warning = getattr(system, "problem", None) or quiet
+        state.pop("warning", None)
+        if warning:
+            state["warning"] = warning
+            if warning != told:
+                media.notify("⚠️ mento", warning)
+        told = warning
         session.write(**state)
         time.sleep(0.2)
 
