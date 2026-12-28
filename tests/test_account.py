@@ -333,3 +333,18 @@ def test_a_new_computer_sends_nothing_by_itself_without_an_answer(poste, monkeyp
 
     config.write({"MENTO_API_TOKEN": "mento_pat_old", "LIVE_PUSH": "1"})  # connected before: goes on
     assert poste(server, "login", asks_auto_push=True) == 0 and config.Config.load().auto_push
+
+
+# ── Retired values ───────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("old", config.RETIRED["VOXTRAL_MODEL"])
+def test_a_retired_model_leaves_the_computer_and_the_account(poste, old):
+    config.write({"MENTO_API_TOKEN": "mento_pat_old", "VOXTRAL_MODEL": old})
+    assert config.Config.load().get("VOXTRAL_MODEL") == "voxtral-mini-2602"
+    server = Server(settings={"VOXTRAL_MODEL": old, "THEME": "dark"})
+    acc = account.Account(token="mento_pat_old", client=server.client)
+    config.store("LOCAL_SPEAKER", "Camille")
+    assert old not in config.config_file().read_text(encoding="utf-8")
+    down, up, left = acc.sync(lambda *_: pytest.fail("nothing to choose"))
+    assert not down and "LOCAL_SPEAKER" in up and not left
+    assert server.settings == {"THEME": "dark", "LOCAL_SPEAKER": "Camille"}

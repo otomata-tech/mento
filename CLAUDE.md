@@ -34,7 +34,7 @@ commande : il amène PyTorch et impose sa version de Python.
   Pulse/PipeWire, WASAPI) ; macOS : BlackHole / Background Music, sinon micro seul.
 - `transcribe.py` : moteur `local` (`local_whisper.py`, dans le processus : mlx-whisper sur
   Mac Apple Silicon, faster-whisper CPU int8 ailleurs, `LOCAL_MODEL` large-v3-turbo, pas de
-  diarization), WhisperX (commande) ou Voxtral (API Mistral, `diarize`, `context_bias`) →
+  diarization), WhisperX (commande) ou Voxtral (API Mistral, `diarize`, `context_bias` en mots isolés ; modèles admis : `config.VOXTRAL_MODELS`) →
   segments → `transcript.label` fixe `LOCAL_SPEAKER` d'après la piste micro, `REMOTE`
   (« Interlocuteurs ») pour les segments non diarisés ; `name_remote` met le nom du seul
   participant distant quand la diarisation ne trouve qu'une voix distante. `resolve_engine` : `TRANSCRIBE_ENGINE`, sinon whisperx si

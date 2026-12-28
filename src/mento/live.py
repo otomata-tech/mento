@@ -201,7 +201,10 @@ def write_wav(path, tracks):
 
 def engine_and_model(cfg, engine=None, model=None):
     engine = transcribe.resolve_engine(cfg, engine)
-    return engine, model or transcribe.default_model(cfg, engine, live=True)
+    model = model or transcribe.default_model(cfg, engine, live=True)
+    if engine == "voxtral":  # before the recording starts, not at each piece
+        transcribe.check_voxtral_model(model)
+    return engine, model
 
 
 class InProcessWhisper:

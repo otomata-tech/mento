@@ -36,6 +36,8 @@ from .transcript import clean, format_lines
 
 ENGINES = ("local", "whisperx", "voxtral")
 MISTRAL_URL = "https://api.mistral.ai/v1/audio/transcriptions"
+MAX_TERMS = 100  # as mento.cc sends
+WORD = re.compile(r"\w[\w'’.&+/-]*")
 PROMPT_WARN_CHARS = 600  # Whisper keeps only the last ~220 tokens of its prompt
 
 
@@ -173,7 +175,26 @@ def run_whisperx(wav, cfg, *, model, language, vocab, speakers, log_path, out=pr
             for s in result.get("segments", [])]
 
 
+def check_voxtral_model(model):
+    """Only the models of config.VOXTRAL_MODELS get any audio."""
+    if model not in config.VOXTRAL_MODELS:
+        raise TranscribeError(f"Voxtral model not accepted: {model or '(empty)'} — use "
+                              f"{' or '.join(config.VOXTRAL_MODELS)} (--model, VOXTRAL_MODEL)")
+
+
+def context_bias(vocab):
+    """The vocabulary as Voxtral takes it, single words: "Claude Code" gives two. Without
+    duplicates (case ignored), final punctuation nor one-letter words; same rule as mento.cc."""
+    words = {}
+    for word in WORD.findall(vocab):
+        word = word.rstrip("'’.&/-")
+        if len(word) > 1:
+            words.setdefault(word.casefold(), word)
+    return list(words.values())[:MAX_TERMS]
+
+
 def run_voxtral(wav, cfg, *, model, language, vocab, speakers, log_path, out=print, client=None):
+    check_voxtral_model(model)
     key = cfg.get("MISTRAL_API_KEY")
     if not key:
         raise TranscribeError("MISTRAL_API_KEY not set: run 'mento setup'")
@@ -185,8 +206,7 @@ def run_voxtral(wav, cfg, *, model, language, vocab, speakers, log_path, out=pri
     data = {"model": model, "diarize": "true", "timestamp_granularities": "segment"}
     if language:
         data["language"] = language
-    terms = [term.strip() for term in vocab.split(",") if term.strip()]
-    if terms:
+    if terms := context_bias(vocab):
         data["context_bias"] = terms  # one form field per term
 
     client = client or httpx.Client(timeout=httpx.Timeout(30, read=1800))
