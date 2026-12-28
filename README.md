@@ -66,10 +66,14 @@ runs a transcription, but capture has not been tried on real hardware yet.
 - **Linux**: PulseAudio or PipeWire. The panel icon uses AppIndicator from the system
   Python (`gir1.2-ayatanaappindicator3-0.1`, built in on Ubuntu).
 - **Windows**: the system audio is captured natively (WASAPI loopback).
-- **macOS**: there is no system audio capture without a virtual device: install
-  [BlackHole](https://github.com/ExistentialAudio/BlackHole) or Background Music;
-  otherwise only the mic is recorded. Native capture (ScreenCaptureKit) and monochrome
-  menu bar icons are not there yet.
+- **macOS** 14.2 and later: Mento.app captures the system audio natively (Core Audio taps),
+  with nothing else to install. macOS asks for the permission at the first recording. When no
+  system audio comes through, mento keeps recording the mic and says so: allow Mento in
+  *System Settings → Privacy & Security → Screen & System Audio Recording*. `mento` installed
+  with `uv` uses the capture program of Mento.app, which has to be in Applications. Before
+  14.2, or on Intel, install [BlackHole](https://github.com/ExistentialAudio/BlackHole) or
+  Background Music, otherwise only the mic is recorded; when one of them is installed, mento
+  uses it. Monochrome menu bar icons are not there yet.
 
 ## Usage
 

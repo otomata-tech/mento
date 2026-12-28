@@ -113,6 +113,16 @@ jobs:
           dist/Mento.app/Contents/MacOS/mento engine --json
           test -x dist/Mento.app/Contents/MacOS/mento-tray
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' dist/Mento.app/Contents/Info.plist)" = mento-tray
+      - name: Smoke test — system audio program
+        run: |
+          set -x
+          HELPER=dist/Mento.app/Contents/MacOS/mento-system-audio
+          otool -s __TEXT __info_plist "$HELPER" | grep -q __info_plist
+          # 2 s of samples come out in real time, whatever this machine allows. It does not
+          # prove the capture: that takes a real Mac and a person who allows it
+          "$HELPER" 2>events.log | head -c 192000 >system.pcm
+          cat events.log
+          test "$(stat -f %z system.pcm)" = 192000
       - name: Smoke test — local transcription (MLX)
         run: |
           set -o pipefail

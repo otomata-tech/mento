@@ -2,14 +2,17 @@
 
 soundcard captures the system audio natively on Linux (the PulseAudio or
 PipeWire monitor of the default sink) and Windows (WASAPI loopback of the
-default speaker). macOS has no loopback: a virtual device (BlackHole,
-Background Music) has to be installed, else only the mic is recorded.
+default speaker). On macOS: a virtual device (BlackHole, Background Music)
+when one is installed, else the capture of mac_audio.py (macOS 14.2 and
+Mento.app), else only the mic is recorded.
 """
 
 import re
 import shutil
 import subprocess
 import sys
+
+from . import mac_audio
 
 VIRTUAL_LOOPBACK = re.compile(r"blackhole|background music|soundflower|loopback", re.I)
 
@@ -42,7 +45,19 @@ def pick():
     if system is None:
         system = next((m for m in sc.all_microphones()
                        if VIRTUAL_LOOPBACK.search(m.name) and m.id != mic.id), None)
+    if system is None and (program := mac_audio.find()):
+        system = mac_audio.SystemAudio([program])
     return mic, system
+
+
+def no_system_audio():
+    """What to tell a person whose recording has only the mic."""
+    text = "No system audio: only the mic is recorded, not the other participants"
+    if sys.platform != "darwin":
+        return text
+    if mac_audio.supported():
+        return f"{text} (install Mento.app in Applications, it captures the system audio)"
+    return f"{text} (before macOS 14.2: install BlackHole or Background Music)"
 
 
 def unmute_mic():
