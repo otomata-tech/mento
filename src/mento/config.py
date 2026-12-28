@@ -41,6 +41,11 @@ EXTRA_KEYS = {"WHISPER_DEVICE", "WHISPER_BATCH_SIZE", "WHISPER_COMPUTE_TYPE", "V
               "LOCAL_MODEL", "MENTO_API_URL", "LIVE", "LIVE_MODEL", "LIVE_PUSH", "AUTO_PUSH",
               "DICTATE_KEYBOARD"}
 
+# The only models Voxtral runs with, checked before anything is sent; named, never "latest"
+VOXTRAL_MODELS = ("voxtral-mini-2602",)
+# Former defaults: no longer read from the config file nor from the account, the default applies
+RETIRED = {"VOXTRAL_MODEL": ("voxtral-mini-transcribe-3", "voxtral-mini-latest")}
+
 DEFAULTS = {
     "RECORDINGS_DIR": str(Path.home() / "Recordings"),
     "LOCAL_SPEAKER": "ME",
@@ -48,9 +53,8 @@ DEFAULTS = {
     "WHISPER_DEVICE": "cuda",
     "WHISPER_BATCH_SIZE": "4",
     "WHISPER_COMPUTE_TYPE": "int8",
-    # Transcribe 3: context_bias takes multi-word terms ("Claude Code"); voxtral-mini-latest
-    # (2602) refuses any term with a space or a comma
-    "VOXTRAL_MODEL": "voxtral-mini-transcribe-3",
+    # Its context_bias refuses any term with a space or a comma (see transcribe.context_bias)
+    "VOXTRAL_MODEL": VOXTRAL_MODELS[0],
     "LOCAL_MODEL": "large-v3-turbo",  # local engine, final and live transcripts
     "LIVE": "1",  # live transcript with every recording; 0 = only with --live or 'mento live'
     "LIVE_MODEL": "large-v3-turbo",  # whisperx live: 2x faster than large-v3 on short pieces
@@ -140,10 +144,15 @@ class Config:
         return write({k: v for k, v in self.values.items() if v and DEFAULTS.get(k) != v})
 
 
+def without_retired(values):
+    return {k: v for k, v in values.items() if v not in RETIRED.get(k, ())}
+
+
 def stored():
-    """The values of the file alone: neither the defaults nor the environment."""
+    """The values of the file alone: neither the defaults nor the environment, nor a retired
+    value, which the next write takes out of the file."""
     path = config_file()
-    return parse(path.read_text(encoding="utf-8")) if path.exists() else {}
+    return without_retired(parse(path.read_text(encoding="utf-8"))) if path.exists() else {}
 
 
 def write(values):

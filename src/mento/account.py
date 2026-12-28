@@ -48,11 +48,11 @@ def local():
 
 
 def clean(values):
-    """The shared settings that hold something, each on one line but the vocabulary: a line break
-    in a setting of the account would write another key in the config file."""
+    """The shared settings that hold something, retired values left out, each on one line but the
+    vocabulary: a line break in a setting of the account would write another key in the config file."""
     found = {k: v.strip() if k == VOCABULARY else " ".join(v.split())
              for k in SHARED if (v := values.get(k, ""))}
-    return {k: v for k, v in found.items() if v}
+    return config.without_retired({k: v for k, v in found.items() if v})
 
 
 def write(values):
@@ -150,12 +150,13 @@ class Account:
 
     def keep(self, values):
         """Keeps shared settings on the account. The PUT replaces everything: what the account
-        holds besides is sent back with it."""
+        holds besides is sent back with it, but a retired value."""
         remote = self.read()
         changed = clean(values)
         vocabulary = changed.pop(VOCABULARY, remote["vocabulary"])
         self.call("PUT", "/me/poste-config", "account settings",
-                  json={"settings": {**remote["settings"], **changed}, "vocabulary": vocabulary})
+                  json={"settings": {**config.without_retired(remote["settings"]), **changed},
+                        "vocabulary": vocabulary})
 
     def sync(self, choose):
         """This computer and the account complete each other's settings; choose (see compare) is

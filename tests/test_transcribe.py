@@ -41,13 +41,14 @@ def test_voxtral_request_and_speaker_names(cfg, tmp_path):
             {"start": 2.0, "end": 3.0, "text": "Re", "speaker_id": "speaker_2"},
         ]})
 
-    segments = tr.run_voxtral(wav, cfg, model="voxtral-mini-transcribe-3", language="fr",
+    segments = tr.run_voxtral(wav, cfg, model="voxtral-mini-2602", language="fr",
                               vocab="Claude Code, DSN", speakers=None, log_path=tmp_path / "v.log",
                               client=httpx.Client(transport=httpx.MockTransport(handler)))
     assert seen["auth"] == "Bearer mk"
     body = seen["body"]
     for field in (b'name="diarize"\r\n\r\ntrue', b'name="timestamp_granularities"\r\n\r\nsegment',
-                  b'name="context_bias"\r\n\r\nClaude Code\r\n', b'name="context_bias"\r\n\r\nDSN',
+                  b'name="context_bias"\r\n\r\nClaude\r\n',
+                  b'name="context_bias"\r\n\r\nCode\r\n', b'name="context_bias"\r\n\r\nDSN',
                   b'name="language"\r\n\r\nfr', b'filename="audio.mp3"'):
         assert field in body
     assert [s["speaker"] for s in segments] == ["SPEAKER_00", "SPEAKER_01", "SPEAKER_00"]
@@ -58,8 +59,25 @@ def test_voxtral_error_is_reported(cfg, tmp_path):
     ffmpeg("-f", "lavfi", "-i", "sine=d=1", str(wav))
     client = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(401, text="bad key")))
     with pytest.raises(tr.TranscribeError, match="401"):
-        tr.run_voxtral(wav, cfg, model="m", language="", vocab="", speakers=None,
+        tr.run_voxtral(wav, cfg, model="voxtral-mini-2602", language="", vocab="", speakers=None,
                        log_path=tmp_path / "v.log", client=client)
+
+
+@pytest.mark.parametrize("model", ["voxtral-mini-transcribe-3", "voxtral-mini-latest", "voxtral-small-latest", ""])
+def test_voxtral_sends_nothing_with_another_model(cfg, tmp_path, model):
+    sent = []
+    client = httpx.Client(transport=httpx.MockTransport(lambda r: sent.append(r) or httpx.Response(200, json={})))
+    with pytest.raises(tr.TranscribeError, match="not accepted.*voxtral-mini-2602"):
+        tr.run_voxtral(tmp_path / "input.wav", cfg, model=model, language="", vocab="", speakers=None,
+                       log_path=tmp_path / "v.log", client=client)
+    assert not sent
+
+
+def test_context_bias_gives_single_words():
+    assert tr.context_bias("Claude Code, RGPD., claude, à, Jean-Marc d'Acme,\nR&D ; mento.cc") == [
+        "Claude", "Code", "RGPD", "Jean-Marc", "d'Acme", "R&D", "mento.cc"]
+    assert tr.context_bias(" , . ") == []
+    assert len(tr.context_bias(" ".join(f"mot{i}" for i in range(150)))) == tr.MAX_TERMS
 
 
 def test_pipeline_writes_transcript_and_meta(cfg, monkeypatch):

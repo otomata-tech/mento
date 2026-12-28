@@ -261,7 +261,7 @@ Terms are separated by commas or line breaks; `#` headings, list bullets and
 faster-whisper (the `local` engine off Apple Silicon, the `whisperx` live), the vocabulary
 goes as `hotwords`, kept in the prompt of every 30 s window of a long recording; mlx-whisper
 has no such option: it is in the prompt of the first window only. Voxtral gets it as
-`context_bias`. Give the mission's vocabulary at start (local `MENTO.md`, `--prompt`): the
+`context_bias`, cut into single words. Give the mission's vocabulary at start (local `MENTO.md`, `--prompt`): the
 live transcript only knows what is in the context while it runs.
 
 ## Participants
