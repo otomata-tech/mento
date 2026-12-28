@@ -40,7 +40,7 @@ def test_a_dead_program_is_replaced_and_its_absence_is_silence(monkeypatch):
         rec.record(4800)
         gap = rec.record(4800)
         assert "stopped (code 0)" in system.problem
-        assert len(gap) >= 0.3 * 48000 and not gap.any()
+        assert len(gap) >= 0.25 * 48000 and not gap.any()  # a coarse clock on Windows
         assert rec.record(4800).any()  # started again
 
 
