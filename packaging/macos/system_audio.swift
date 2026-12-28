@@ -152,11 +152,16 @@ final class Tap {
     }
 }
 
-/// Everything below runs on `queue`.
+/// Core Audio is opened and closed on `audio`: it can block for as long as macOS waits for the
+/// person's answer. Everything else runs on `queue`, which never waits for it.
 final class Capture {
     private let queue: DispatchQueue
-    private var tap: Tap?
-    private var probe: Probe?
+    private let audio = DispatchQueue(label: "cc.mento.system-audio.open")
+    private var tap: Tap?      // on `audio`
+    private var probe: Probe?  // on `audio`
+    private var opening = false
+    private var openAgain = false  // the output changed meanwhile
+    private var isOpen = false
     private var pending: [Float] = []
     private var written = 0
     private let started = now()
@@ -170,20 +175,47 @@ final class Capture {
 
     /// Opens the tap, again when the output changes: its format follows the output device.
     func open() {
-        tap?.close()
-        probe?.stop()
-        tap = nil
-        probe = nil
+        if opening {
+            openAgain = true
+            return
+        }
+        opening = true
+        let probing = !heard
+        audio.async { [self] in
+            tap?.close()
+            probe?.stop()
+            tap = nil
+            probe = nil
+            var failure = ""
+            do {
+                tap = try Tap(queue: queue) { [weak self] in self?.receive($0) }
+                if probing { probe = try Probe() }
+            } catch {
+                failure = (error as? Failure)?.text ?? error.localizedDescription
+            }
+            let done = tap != nil
+            queue.async { [self] in finished(done, failure) }
+        }
+    }
+
+    private func finished(_ done: Bool, _ failure: String) {
+        opening = false
+        isOpen = done
         opened = now()
         delivered = opened
-        do {
-            tap = try Tap(queue: queue) { [weak self] in self?.receive($0) }
-            if !heard { probe = try Probe() }
-            lastError = ""
-        } catch {
-            let text = (error as? Failure)?.text ?? error.localizedDescription
-            if text != lastError { report("error", text) }
-            lastError = text
+        if !failure.isEmpty, failure != lastError { report("error", failure) }
+        lastError = failure
+        if heard { stopProbe() }  // heard before the probe was even kept
+        if openAgain {
+            openAgain = false
+            open()
+        }
+    }
+
+    private func stopProbe() {
+        audio.async { [self] in
+            probe?.stop()
+            probe = nil
         }
     }
 
@@ -192,8 +224,7 @@ final class Capture {
         pending += samples
         if !heard, samples.contains(where: { $0 != 0 }) {
             heard = true
-            probe?.stop()
-            probe = nil
+            stopProbe()
             report("heard")
         }
     }
@@ -214,7 +245,7 @@ final class Capture {
             report("silent")
         }
         // Not allowed yet, a device that stopped, or a step that failed
-        if time - opened > RETRY, !heard || tap == nil || time - delivered > RETRY { open() }
+        if !opening, time - opened > RETRY, !heard || !isOpen || time - delivered > RETRY { open() }
     }
 
     private func write(_ block: [Float]) {
