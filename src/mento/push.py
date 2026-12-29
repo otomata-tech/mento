@@ -3,7 +3,8 @@
 API: https://mento.cc/api/v1, `Authorization: Bearer mento_pat_…` (MENTO_API_TOKEN),
 errors as application/problem+json (RFC 9457).
 1. PUT /recordings/by-ref/{ref}         meta.json + title — idempotent, returns {id}
-2. PUT /recordings/{id}/transcript      transcript.txt as text/plain
+2. PUT /recordings/{id}/transcript      transcript.txt as text/plain; left out when there is none
+   (a transcription that failed does not keep the audio on this computer)
 3. audio (unless audio=False): POST …/audio/upload {size_bytes, sha256} → a signed S3 URL
    (or already_present), PUT the mp3 there, then POST …/audio/complete.
    The mp3 goes straight to S3: Cloudflare caps request bodies at 100 MB.
@@ -122,7 +123,7 @@ def push(folder, token, base_url=DEFAULT_URL, audio=True, client=None, out=print
     if not token:
         raise PushError("not connected to mento.cc: run 'mento login'")
     transcript = folder / "transcript.txt"
-    if not transcript.exists():
+    if not audio and not transcript.exists():
         raise PushError(f"no transcript: {transcript} — run 'mento transcribe' first")
     mp3 = folder / "audio.mp3"
     if audio and not mp3.exists():
@@ -144,8 +145,9 @@ def push(folder, token, base_url=DEFAULT_URL, audio=True, client=None, out=print
         if by_itself and deleted(client, api, auth, folder, ref):
             return None
         rid = put_recording(client, api, auth, folder, ref, body)
-        check(client.put(f"{api}/recordings/{rid}/transcript", content=transcript.read_bytes(),
-                         headers={**auth, "Content-Type": "text/plain; charset=utf-8"}), "transcript")
+        if transcript.exists():
+            check(client.put(f"{api}/recordings/{rid}/transcript", content=transcript.read_bytes(),
+                             headers={**auth, "Content-Type": "text/plain; charset=utf-8"}), "transcript")
         if audio:
             push_audio(client, api, auth, rid, mp3, out)
     except httpx.HTTPError as e:
