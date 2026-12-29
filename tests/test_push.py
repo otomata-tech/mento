@@ -87,6 +87,19 @@ def test_push_without_audio_sends_the_transcript_alone(folder):
         push(folder, "t", client=client)  # the audio is expected unless left out
 
 
+def test_push_without_transcript_sends_the_audio(folder):
+    (folder / "transcript.txt").unlink()
+    paths = []
+
+    def handler(request):
+        paths.append(request.url.path)
+        return httpx.Response(200, json={"id": "rec_1", "already_present": True})
+
+    assert push(folder, "t", client=httpx.Client(transport=httpx.MockTransport(handler))) == "rec_1"
+    assert any(p.endswith("/audio/upload") for p in paths)
+    assert not any(p.endswith("/transcript") for p in paths)
+
+
 def test_push_reports_problem_details(folder):
     def handler(request):
         return httpx.Response(422, json={"title": "Invalid", "detail": "started_at is required"},
@@ -101,7 +114,7 @@ def test_push_needs_token_and_transcript(folder):
         push(folder, "")
     (folder / "transcript.txt").unlink()
     with pytest.raises(PushError, match="transcribe"):
-        push(folder, "t")
+        push(folder, "t", audio=False)
 
 
 def test_live_push_follows_the_contract(folder):

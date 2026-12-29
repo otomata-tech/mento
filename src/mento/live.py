@@ -122,6 +122,16 @@ def mark_starting(folder):
     write_state(folder, **{**(read_state(folder) or {}), "status": "starting"})
 
 
+def trouble(folder):
+    """Why the live transcript of a recording in progress does not work, else None."""
+    st = read_state(folder)
+    if not st:
+        return None
+    if st.get("error"):
+        return st["error"]
+    return None if is_running(folder) else "its process is gone"
+
+
 def is_running(folder):
     st = read_state(folder)
     return bool(st and st.get("status") in ("starting", "running", "finishing")
@@ -448,7 +458,10 @@ class Live:
             self.loop()
         finally:
             if self.sender:
-                self.sender.close(done=False)
+                over = not self.recording()  # failed after the stop: the page is told it is over
+                self.sender.close(done=over)
+                if over:
+                    self.sender.join(LAST_SEND_S)
             if isinstance(self.runner, MODEL_RUNNERS):
                 self.runner.close()
 

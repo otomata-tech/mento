@@ -204,6 +204,31 @@ def test_refine_sends_the_transcript_with_live_push(cfg, session, monkeypatch, c
     assert "not sent to mento.cc: mento.cc unreachable" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("auto_push, sent", [("1", True), ("0", False)])
+def test_stop_sends_the_audio_when_the_live_transcript_failed(cfg, stopped, monkeypatch, capsys,
+                                                               auto_push, sent):
+    from mento import push
+    cfg.values.update(AUTO_PUSH=auto_push, MENTO_API_TOKEN="t")
+    pushed = []
+    monkeypatch.setattr(push, "push", lambda f, *a, **k: pushed.append(f.name) or "rec_1")
+    assert stopped(status="failed", error="no GPU") == 1
+    err = capsys.readouterr().err
+    assert "no GPU" in err and ("The audio is on mento.cc" in err) is sent
+    assert pushed == (["recording_20261215_100000"] if sent else [])
+
+
+def test_status_warns_of_a_live_transcript_that_fails(session, tmp_path):
+    from mento import live
+    session.write(status="recording", folder=str(tmp_path), recorded_s=0.0, segment_start=None)
+    assert "warning" not in cli.status_data(session)  # recorded without a live transcript
+    live.write_state(tmp_path, status="running")
+    assert "warning" not in cli.status_data(session)
+    live.write_state(tmp_path, status="running", error="no GPU")
+    assert "no GPU" in cli.status_data(session)["warning"]
+    live.write_state(tmp_path, status="running")
+    assert "warning" not in cli.status_data(session)  # it works again
+
+
 def test_the_cli_loads_without_numpy():
     """The panel icon runs `mento status` every second: numpy (and the BLAS threads it starts,
     over 2 s of CPU per call) is loaded only where audio is processed."""

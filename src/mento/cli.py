@@ -149,10 +149,30 @@ def cmd_stop(cfg, session, args):
     folder, seconds = control.stop(session)
     print(f"■ Stopped ({fmt(seconds)})  {folder / 'audio.mp3'}")
     if live.read_state(folder) is not None:
-        live_transcript(folder)
+        try:
+            live_transcript(folder)
+        except LiveError as e:
+            if live.is_running(folder):  # only late: it sends the meeting itself when done
+                raise
+            raise LiveError(f"{e}{send_audio(folder)}") from e
     if args.trim:
         from .trim import trim
         trim(folder)
+
+
+def send_audio(folder):
+    """With AUTO_PUSH, sends to mento.cc a meeting whose transcription failed: its audio is not kept
+    on this computer alone. What to add to the error."""
+    cfg = Config.load()
+    if not cfg.auto_push:
+        return ""
+    from .push import push
+    try:
+        rid = outbox.deliver(folder, lambda: push(folder, cfg.get("MENTO_API_TOKEN"), out=lambda _: None,
+                                                  base_url=cfg.get("MENTO_API_URL"), by_itself=True))
+    except PushError as e:
+        return f". Audio not sent to mento.cc either: {e} (the panel icon sends it again)"
+    return ". The audio is on mento.cc" if rid else ""
 
 
 def status_data(session):
@@ -163,6 +183,10 @@ def status_data(session):
         for key in ("warning", "error"):
             if st.get(key):
                 data[key] = st[key]
+        if data["state"] in ("recording", "paused") and "warning" not in data:
+            failure = live.trouble(st["folder"])
+            if failure:
+                data["warning"] = f"No live transcript, the audio is recorded: {failure}"
     if dictate.listening(session.dir):
         data["dictating"] = True
     return data
